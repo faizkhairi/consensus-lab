@@ -717,4 +717,25 @@ describe('RaftNode: CheckQuorum (thesis 6.2)', () => {
     elect(node, 1000)
     expect(node.quorumBeats).toBe(0)
   })
+
+  it('forgets the window when it leads again after a higher term deposed it, with no crash between', () => {
+    const node = makeNode(0, NO_BUGS, QUORUM)
+    elect(node)
+    beat(node, 3, (now) => node.onMessage(1, ok(1, 1), now))
+    expect(node.heardFrom.size).toBe(1)
+    expect(node.quorumBeats).toBe(3)
+
+    // A reply from a higher term deposes it. The window is only read by a leader and only
+    // becomeLeader starts it, so nothing clears it on the way down.
+    node.onMessage(3, ok(5, 0), 200)
+    expect(node.role).toBe('follower')
+    expect(node.currentTerm).toBe(5)
+
+    elect(node, 1000)
+    expect(node.role).toBe('leader')
+    expect(node.currentTerm).toBe(6)
+    expect(node.heardFrom.size).toBe(0)
+    expect(node.quorumBeats).toBe(0)
+  })
+
 })
