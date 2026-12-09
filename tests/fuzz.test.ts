@@ -180,7 +180,7 @@ describe('fuzz: what each hunt can be expected to reach', () => {
     expect(huntOutlook(NO_EXTENSIONS, 'commitPriorTerm', 1000, [])).toEqual({ kind: 'fine' })
   })
 
-  it('has every recorded first hit find its bug at that seed and miss it at the seed just before', () => {
+  it('has every recorded first hit find its bug at that seed and miss it at the seed just before, and are not also in the within list', () => {
     for (const row of REACH) {
       const extensions = Object.fromEntries(row.extensions.map((n) => [n, true]))
       const flags = { ...NO_EXTENSIONS, ...extensions }
