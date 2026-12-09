@@ -1,8 +1,11 @@
 import type { Rng } from './rng'
+import { EMPTY_SNAPSHOT, extendDigest, type Snapshot } from './snapshot'
 import type {
   AppendEntries,
   AppendEntriesReply,
   BugFlags,
+  InstallSnapshot,
+  InstallSnapshotReply,
   LogEntry,
   Message,
   NodeId,
@@ -32,6 +35,8 @@ export type Effect =
   | { readonly kind: 'commit'; readonly from: number; readonly to: number }
   | { readonly kind: 'logAppended'; readonly from: number }
   | { readonly kind: 'logTruncated'; readonly from: number; readonly role: Role }
+  /** The node took a snapshot of its own committed entries, or installed one sent by the leader. */
+  | { readonly kind: 'snapshot'; readonly installed: boolean }
 
 export class RaftNode {
   readonly id: NodeId
@@ -44,7 +49,10 @@ export class RaftNode {
   // Persistent state (survives crashes).
   currentTerm = 0
   votedFor: NodeId | null = null
-  log: LogEntry[] = []
+  /** Entries after the snapshot: index snapshot.lastIncludedIndex + 1 is at [0]. */
+  entries: LogEntry[] = []
+  /** Committed entries compacted away (paper section 7). Empty unless snapshots are on. */
+  snapshot: Snapshot = EMPTY_SNAPSHOT
 
   // Volatile state (lost on crash).
   alive = true
@@ -89,17 +97,29 @@ export class RaftNode {
   }
 
   get lastLogIndex(): number {
-    return this.log.length
+    return this.snapshot.lastIncludedIndex + this.entries.length
   }
 
   get lastLogTerm(): number {
-    return this.termAt(this.log.length)
+    return this.termAt(this.lastLogIndex)
   }
 
-  /** Term of the entry at a 1-based index; 0 for index 0, -1 past the end. */
+  /**
+   * Term of the entry at a 1-based index; 0 for index 0, -1 past the end. At the
+   * snapshot's last index it is the snapshot's term. Below that the entry is
+   * gone, and asking for it is a simulator bug, so it throws.
+   */
   termAt(index: number): number {
     if (index <= 0) return 0
-    return this.log[index - 1]?.term ?? -1
+    const base = this.snapshot.lastIncludedIndex
+    if (index === base) return this.snapshot.lastIncludedTerm
+    if (index < base) throw new Error(`S${this.id + 1} read term ${index}, compacted into its snapshot`)
+    return this.entries[index - base - 1]?.term ?? -1
+  }
+
+  /** The entry at a 1-based index, or undefined if it is compacted or past the end. */
+  entryAt(index: number): LogEntry | undefined {
+    return this.entries[index - this.snapshot.lastIncludedIndex - 1]
   }
 
   start(now: number): Effect[] {
@@ -121,7 +141,9 @@ export class RaftNode {
     this.alive = true
     this.role = 'follower'
     this.leaderId = null
-    this.commitIndex = 0
+    // The snapshot is persistent and holds only committed entries, so the
+    // state machine restarts from it rather than from an empty state.
+    this.commitIndex = this.snapshot.lastIncludedIndex
     this.votes.clear()
     // BUG forgetVoteOnRestart: votedFor was only held in memory, so it is lost.
     if (this.bugs.forgetVoteOnRestart) this.votedFor = null
@@ -263,6 +285,12 @@ export class RaftNode {
       case 'PreVoteReply':
         this.handlePreVoteReply(from, msg, now, effects)
         break
+      case 'InstallSnapshot':
+        this.handleInstallSnapshot(msg, now, effects)
+        break
+      case 'InstallSnapshotReply':
+        this.handleInstallSnapshotReply(from, msg, effects)
+        break
     }
     return effects
   }
@@ -333,41 +361,54 @@ export class RaftNode {
       this.reply(msg.leaderId, false, 0, 0, effects)
       return
     }
-    // Same term: whoever sent this won the election, so candidates (and, only
-    // when election safety is already broken by a bug, a rival leader) yield.
-    if (this.role !== 'follower') this.becomeFollower(msg.term, now, effects)
-    this.leaderId = msg.leaderId
-    this.lastLeaderContact = now
-    effects.push(this.resetElectionTimer(now))
+    this.acceptLeader(msg.term, msg.leaderId, now, effects)
+
+    // Entries at or below our snapshot are committed, and every leader holds the
+    // committed entries (Leader Completeness), so only the part above it matters.
+    const base = this.snapshot.lastIncludedIndex
+    let prevLogIndex = msg.prevLogIndex
+    let prevLogTerm = msg.prevLogTerm
+    let entries = msg.entries
+    if (prevLogIndex < base) {
+      const covered = base - prevLogIndex
+      if (entries.length <= covered) {
+        this.reply(msg.leaderId, true, base, 0, effects)
+        return
+      }
+      prevLogTerm = (entries[covered - 1] as LogEntry).term
+      entries = entries.slice(covered)
+      prevLogIndex = base
+    }
 
     // Consistency check (5.3), with a conflict hint so the leader can skip back a whole term.
-    if (msg.prevLogIndex > this.lastLogIndex) {
+    if (prevLogIndex > this.lastLogIndex) {
       this.reply(msg.leaderId, false, 0, this.lastLogIndex + 1, effects)
       return
     }
-    if (this.termAt(msg.prevLogIndex) !== msg.prevLogTerm) {
-      const conflictTerm = this.termAt(msg.prevLogIndex)
-      let conflictIndex = msg.prevLogIndex
-      while (conflictIndex > 1 && this.termAt(conflictIndex - 1) === conflictTerm) conflictIndex--
+    if (this.termAt(prevLogIndex) !== prevLogTerm) {
+      const conflictTerm = this.termAt(prevLogIndex)
+      let conflictIndex = prevLogIndex
+      // The walk back stops above the snapshot: compacted terms are gone.
+      while (conflictIndex > base + 1 && this.termAt(conflictIndex - 1) === conflictTerm) conflictIndex--
       this.reply(msg.leaderId, false, 0, conflictIndex, effects)
       return
     }
 
-    let index = msg.prevLogIndex
+    let index = prevLogIndex
     let appendedFrom = 0
-    for (const entry of msg.entries) {
+    for (const entry of entries) {
       index++
-      if (index <= this.log.length) {
+      if (index <= this.lastLogIndex) {
         if (this.termAt(index) === entry.term) continue // already have it (Log Matching)
-        this.log.length = index - 1
+        this.entries.length = index - base - 1
         effects.push({ kind: 'logTruncated', from: index, role: this.role })
       }
-      this.log.push(entry)
+      this.entries.push(entry)
       if (appendedFrom === 0) appendedFrom = index
     }
     if (appendedFrom > 0) effects.push({ kind: 'logAppended', from: appendedFrom })
 
-    const lastNewIndex = msg.prevLogIndex + msg.entries.length
+    const lastNewIndex = prevLogIndex + entries.length
     if (msg.leaderCommit > this.commitIndex) {
       const target = Math.min(msg.leaderCommit, lastNewIndex)
       if (target > this.commitIndex) this.commitTo(target, effects)
@@ -375,23 +416,72 @@ export class RaftNode {
     this.reply(msg.leaderId, true, lastNewIndex, 0, effects)
   }
 
+  /**
+   * Same-term traffic from a leader: whoever sent it won the election, so
+   * candidates (and, only when election safety is already broken by a bug, a
+   * rival leader) yield, and the election timer restarts.
+   */
+  private acceptLeader(term: number, leaderId: NodeId, now: number, effects: Effect[]): void {
+    if (this.role !== 'follower') this.becomeFollower(term, now, effects)
+    this.leaderId = leaderId
+    this.lastLeaderContact = now
+    effects.push(this.resetElectionTimer(now))
+  }
+
+  /**
+   * InstallSnapshot receiver (paper section 7, Figure 13). A snapshot at or
+   * below our commit index is old news: we already hold those entries. A newer
+   * one replaces the log up to its last index, keeping any entries after it
+   * when our log agrees with it there, and everything in it counts as committed.
+   */
+  private handleInstallSnapshot(msg: InstallSnapshot, now: number, effects: Effect[]): void {
+    if (msg.term < this.currentTerm) {
+      this.snapshotReply(msg.leaderId, 0, effects)
+      return
+    }
+    this.acceptLeader(msg.term, msg.leaderId, now, effects)
+    const last = msg.lastIncludedIndex
+    if (last > this.commitIndex) {
+      const keep = last <= this.lastLogIndex && this.termAt(last) === msg.lastIncludedTerm
+      this.entries = keep ? this.entries.slice(last - this.snapshot.lastIncludedIndex) : []
+      this.snapshot = { lastIncludedIndex: last, lastIncludedTerm: msg.lastIncludedTerm, digest: msg.digest }
+      effects.push(
+        { kind: 'snapshot', installed: true },
+        { kind: 'commit', from: this.commitIndex, to: last },
+      )
+      this.commitIndex = last
+    }
+    this.snapshotReply(msg.leaderId, last, effects)
+  }
+
+  private handleInstallSnapshotReply(from: NodeId, msg: InstallSnapshotReply, effects: Effect[]): void {
+    if (this.role !== 'leader' || msg.term !== this.currentTerm) return
+    if (this.config.checkQuorum) this.heardFrom.add(from)
+    this.recordProgress(from, msg.matchIndex, effects)
+  }
+
   private handleAppendEntriesReply(from: NodeId, msg: AppendEntriesReply, effects: Effect[]): void {
     if (this.role !== 'leader' || msg.term !== this.currentTerm) return
     // Any reply in our term, success or not, shows the peer still accepts us as leader.
     if (this.config.checkQuorum) this.heardFrom.add(from)
     if (msg.success) {
-      const previousMatch = this.matchIndex[from] ?? 0
-      if (msg.matchIndex <= previousMatch) return // stale or duplicate reply: no progress
-      this.matchIndex[from] = msg.matchIndex
-      this.nextIndex[from] = Math.max(this.nextIndex[from] ?? 1, msg.matchIndex + 1)
-      this.advanceCommit(effects)
-      if ((this.nextIndex[from] ?? 1) <= this.lastLogIndex) this.sendAppend(from, effects)
+      this.recordProgress(from, msg.matchIndex, effects)
       return
     }
     const floor = (this.matchIndex[from] ?? 0) + 1
     const next = Math.min((this.nextIndex[from] ?? 1) - 1, msg.conflictIndex)
     this.nextIndex[from] = Math.max(floor, next, 1)
     this.sendAppend(from, effects)
+  }
+
+  /** A follower confirmed it matches us up to `matchIndex`: advance it and keep it fed. */
+  private recordProgress(from: NodeId, matchIndex: number, effects: Effect[]): void {
+    const previousMatch = this.matchIndex[from] ?? 0
+    if (matchIndex <= previousMatch) return // stale or duplicate reply: no progress
+    this.matchIndex[from] = matchIndex
+    this.nextIndex[from] = Math.max(this.nextIndex[from] ?? 1, matchIndex + 1)
+    this.advanceCommit(effects)
+    if ((this.nextIndex[from] ?? 1) <= this.lastLogIndex) this.sendAppend(from, effects)
   }
 
   private becomeFollower(term: number, now: number, effects: Effect[]): void {
@@ -442,28 +532,66 @@ export class RaftNode {
   }
 
   private commitTo(index: number, effects: Effect[]): void {
+    if (this.config.snapshots) this.maybeCompact(effects)
     effects.push({ kind: 'commit', from: this.commitIndex, to: index })
     this.commitIndex = index
   }
 
+  /**
+   * Log compaction (paper section 7): once enough committed entries pile up,
+   * fold them into the snapshot. It runs just before a commit and compacts
+   * only what was committed before it, so the entries being committed now are
+   * still in the log when the commit is reported.
+   */
+  private maybeCompact(effects: Effect[]): void {
+    const base = this.snapshot.lastIncludedIndex
+    if (this.commitIndex - base < (this.config.snapshotThreshold ?? 1)) return
+    const upTo = this.commitIndex
+    const compacted = this.entries.slice(0, upTo - base)
+    this.snapshot = {
+      lastIncludedIndex: upTo,
+      lastIncludedTerm: this.termAt(upTo),
+      digest: extendDigest(this.snapshot.digest, compacted),
+    }
+    this.entries = this.entries.slice(upTo - base)
+    effects.push({ kind: 'snapshot', installed: false })
+  }
+
   private appendLocal(entry: LogEntry, effects: Effect[]): void {
-    this.log.push(entry)
-    this.matchIndex[this.id] = this.log.length
-    effects.push({ kind: 'logAppended', from: this.log.length })
+    this.entries.push(entry)
+    this.matchIndex[this.id] = this.lastLogIndex
+    effects.push({ kind: 'logAppended', from: this.lastLogIndex })
   }
 
   private sendAppend(peer: NodeId, effects: Effect[]): void {
     const prevLogIndex = (this.nextIndex[peer] ?? 1) - 1
+    const base = this.snapshot.lastIncludedIndex
+    // The entries this follower needs next were compacted: send the snapshot instead.
+    if (prevLogIndex < base) {
+      const msg: InstallSnapshot = {
+        type: 'InstallSnapshot',
+        term: this.currentTerm,
+        leaderId: this.id,
+        ...this.snapshot,
+      }
+      effects.push({ kind: 'send', to: peer, msg })
+      return
+    }
     const msg: AppendEntries = {
       type: 'AppendEntries',
       term: this.currentTerm,
       leaderId: this.id,
       prevLogIndex,
       prevLogTerm: this.termAt(prevLogIndex),
-      entries: this.log.slice(prevLogIndex, prevLogIndex + this.config.maxEntriesPerAppend),
+      entries: this.entries.slice(prevLogIndex - base, prevLogIndex - base + this.config.maxEntriesPerAppend),
       leaderCommit: this.commitIndex,
     }
     effects.push({ kind: 'send', to: peer, msg })
+  }
+
+  private snapshotReply(to: NodeId, matchIndex: number, effects: Effect[]): void {
+    const msg: InstallSnapshotReply = { type: 'InstallSnapshotReply', term: this.currentTerm, matchIndex }
+    effects.push({ kind: 'send', to, msg })
   }
 
   private reply(

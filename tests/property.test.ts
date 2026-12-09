@@ -83,8 +83,8 @@ describe('properties over random fault schedules', () => {
         cluster.runUntil(9000)
         const leader = cluster.leader
         expect(leader).not.toBeNull()
-        expect(leader?.log.at(-1)?.cmd).toMatch(/^w\d+$/)
-        for (const n of cluster.nodes) expect(n.commitIndex).toBe(leader?.log.length)
+        expect(leader?.entryAt(leader?.lastLogIndex ?? 0)?.cmd).toMatch(/^w\d+$/)
+        for (const n of cluster.nodes) expect(n.commitIndex).toBe(leader?.lastLogIndex)
       }),
       { numRuns: 100 },
     )
@@ -136,8 +136,8 @@ describe.each(Object.entries(EXTENSION_SETS))('properties with %s', (_, extensio
         cluster.runUntil(9000)
         const leader = cluster.leader
         expect(leader).not.toBeNull()
-        expect(leader?.log.at(-1)?.cmd).toMatch(/^w\d+$/)
-        for (const n of cluster.nodes) expect(n.commitIndex).toBe(leader?.log.length)
+        expect(leader?.entryAt(leader?.lastLogIndex ?? 0)?.cmd).toMatch(/^w\d+$/)
+        for (const n of cluster.nodes) expect(n.commitIndex).toBe(leader?.lastLogIndex)
       }),
       { numRuns: 60 },
     )

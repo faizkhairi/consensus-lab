@@ -67,6 +67,28 @@ export interface PreVoteReply {
   readonly granted: boolean
 }
 
+/**
+ * InstallSnapshot (Raft paper, section 7): sent instead of AppendEntries when
+ * the entries a follower needs were already compacted into the leader's
+ * snapshot. The whole snapshot travels in one message; real systems chunk it.
+ */
+export interface InstallSnapshot {
+  readonly type: 'InstallSnapshot'
+  readonly term: number
+  readonly leaderId: NodeId
+  readonly lastIncludedIndex: number
+  readonly lastIncludedTerm: number
+  /** Digest of the state machine after applying entries 1..lastIncludedIndex. */
+  readonly digest: number
+}
+
+export interface InstallSnapshotReply {
+  readonly type: 'InstallSnapshotReply'
+  readonly term: number
+  /** Highest index the follower now holds in agreement with the leader (its snapshot's last index). */
+  readonly matchIndex: number
+}
+
 export type Message =
   | RequestVote
   | RequestVoteReply
@@ -74,6 +96,8 @@ export type Message =
   | AppendEntriesReply
   | PreVote
   | PreVoteReply
+  | InstallSnapshot
+  | InstallSnapshotReply
 export type MessageType = Message['type']
 
 export interface Envelope {
@@ -95,6 +119,10 @@ export interface RaftConfig {
   readonly preVote?: boolean
   /** A leader steps down when it has not heard from a majority within a window of one election timeout (thesis 6.2). Absent means off. */
   readonly checkQuorum?: boolean
+  /** Compact committed entries into a snapshot (paper section 7). Absent means off. */
+  readonly snapshots?: boolean
+  /** With snapshots on: compact once this many committed entries sit in the log. */
+  readonly snapshotThreshold?: number
 }
 
 export interface NetworkConfig {
@@ -132,12 +160,18 @@ export interface ExtensionFlags {
   readonly preVote: boolean
   /** A leader that loses contact with a majority steps down, so a stale leader stops accepting writes. */
   readonly checkQuorum: boolean
+  /** Servers compact committed entries into snapshots, and a leader sends a snapshot to a follower that is too far behind. */
+  readonly snapshots: boolean
 }
 
-export const NO_EXTENSIONS: ExtensionFlags = Object.freeze({ preVote: false, checkQuorum: false })
+export const NO_EXTENSIONS: ExtensionFlags = Object.freeze({
+  preVote: false,
+  checkQuorum: false,
+  snapshots: false,
+})
 
 export type ExtensionName = keyof ExtensionFlags
-export const EXTENSION_NAMES: readonly ExtensionName[] = ['preVote', 'checkQuorum']
+export const EXTENSION_NAMES: readonly ExtensionName[] = ['preVote', 'checkQuorum', 'snapshots']
 
 /** The switched-on extensions, or undefined when none is on (the textbook default). */
 export function activeExtensions(extensions: ExtensionFlags | undefined): ExtensionFlags | undefined {
@@ -223,6 +257,7 @@ export type TraceKind =
   | 'write'
   | 'writeRejected'
   | 'commit'
+  | 'snapshot'
   | 'stepDown'
   | 'violation'
   | 'bugs'

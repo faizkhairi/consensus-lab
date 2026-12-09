@@ -21,6 +21,8 @@ export const APPEND_ENTRIES_COLOR = '#7dd3fc'
 export const APPEND_REPLY_COLOR = '#bae6fd'
 export const PRE_VOTE_COLOR = '#c4b5fd'
 export const PRE_VOTE_REPLY_COLOR = '#ddd6fe'
+export const SNAPSHOT_COLOR = '#bef264'
+export const SNAPSHOT_REPLY_COLOR = '#d9f99d'
 
 export const PARTITION_CUT_COLOR = '#f43f5e'
 export const VIOLATION_RING_COLOR = '#ef4444'

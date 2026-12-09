@@ -8,10 +8,11 @@ import {
 } from './types'
 
 /** Raft config fields for the switched-on extensions. Off adds nothing, so configs stay as they were. */
-function extensionConfig(extensions: ExtensionFlags): Partial<RaftConfig> {
+function extensionConfig(extensions: ExtensionFlags, snapshotThreshold: number): Partial<RaftConfig> {
   return {
     ...(extensions.preVote ? { preVote: true } : {}),
     ...(extensions.checkQuorum ? { checkQuorum: true } : {}),
+    ...(extensions.snapshots ? { snapshots: true, snapshotThreshold } : {}),
   }
 }
 
@@ -29,7 +30,7 @@ export function interactiveConfig(
       electionTimeoutMax: 300,
       heartbeatInterval: 50,
       maxEntriesPerAppend: 4,
-      ...extensionConfig(extensions),
+      ...extensionConfig(extensions, 8),
     },
     network: { latencyMin: 10, latencyMax: 30, dropRate: 0, duplicateRate: 0 },
     bugs,
@@ -57,7 +58,7 @@ export function fuzzConfig(
       electionTimeoutMax: 220,
       heartbeatInterval: 50,
       maxEntriesPerAppend: 1,
-      ...extensionConfig(extensions),
+      ...extensionConfig(extensions, 3),
     },
     network: { latencyMin: 5, latencyMax: 45, dropRate: 0.02, duplicateRate: 0.01 },
     bugs,

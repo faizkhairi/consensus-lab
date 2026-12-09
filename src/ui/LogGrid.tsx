@@ -17,7 +17,7 @@ export function LogGrid({ ctl }: Props) {
   useSim(ctl)
   const cluster = ctl.cluster
   const nodes = cluster.nodes
-  const longest = Math.max(1, cluster.oracle.committed.length, ...nodes.map((n) => n.log.length))
+  const longest = Math.max(1, cluster.oracle.committed.length, ...nodes.map((n) => n.lastLogIndex))
 
   let start = Math.max(1, longest - (WINDOW - 1))
   let end = longest
@@ -76,8 +76,7 @@ export function LogGrid({ ctl }: Props) {
                   S{node.id + 1}
                 </th>
                 {columns.map((index) => {
-                  const entry = node.log[index - 1]
-                  return cell(entry, index, index <= node.commitIndex)
+                  return cell(node.entryAt(index), index, index <= node.commitIndex)
                 })}
               </tr>
             ))}

@@ -37,6 +37,12 @@ export const EXTENSION_INFO: Record<ExtensionName, ExtensionInfo> = {
       'so a leader cut off in a minority stops accepting writes it could never commit, after at most ' +
       'two election timeouts (thesis section 6.2).',
   },
+  snapshots: {
+    title: 'Log compaction',
+    summary:
+      'Servers fold committed entries into a snapshot, and a leader sends its snapshot to a follower that ' +
+      'needs entries it has already discarded (paper section 7, thesis chapter 5).',
+  },
 }
 
 export const BUG_INFO: Record<BugName, BugInfo> = {
@@ -145,6 +151,12 @@ export const REACH: readonly Reach[] = [
     extensions: ['preVote', 'checkQuorum'],
     within: ['forgetVoteOnRestart', 'skipUpToDateCheck'],
     firstHit: { commitPriorTerm: 1276 },
+  },
+  { extensions: ['snapshots'], within: BUG_NAMES, firstHit: {} },
+  {
+    extensions: ['preVote', 'checkQuorum', 'snapshots'],
+    within: ['forgetVoteOnRestart', 'skipUpToDateCheck'],
+    firstHit: { commitPriorTerm: 6481 },
   },
 ]
 

@@ -12,6 +12,8 @@ import {
   PRE_VOTE_REPLY_COLOR,
   ROLE_COLOR,
   ROLE_COLOR_CRASHED,
+  SNAPSHOT_COLOR,
+  SNAPSHOT_REPLY_COLOR,
   VIOLATION_RING_COLOR,
   VOTE_DENIED_COLOR,
   VOTE_GRANTED_COLOR,
@@ -62,6 +64,10 @@ function messageStyle(msg: Message): MessageStyle {
       return { color: PRE_VOTE_COLOR, radius: 4 }
     case 'PreVoteReply':
       return { color: msg.granted ? PRE_VOTE_REPLY_COLOR : VOTE_DENIED_COLOR, radius: 3 }
+    case 'InstallSnapshot':
+      return { color: SNAPSHOT_COLOR, radius: 7 }
+    case 'InstallSnapshotReply':
+      return { color: SNAPSHOT_REPLY_COLOR, radius: 3 }
   }
 }
 

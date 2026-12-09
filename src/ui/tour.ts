@@ -40,14 +40,14 @@ export const replaySession = (fuzzCase: FuzzCase): Session => {
 
 const liveLogsMatch = (cluster: Cluster) => {
   const live = cluster.nodes.filter((n) => n.alive)
-  const key = (n: RaftNode) => n.log.map((e) => `${e.term}:${e.cmd}`).join(',')
+  const key = (n: RaftNode) => n.entries.map((e) => `${e.term}:${e.cmd}`).join(',')
   return live.every((n) => key(n) === key(live[0] as RaftNode))
 }
 
 const allCommitted = (cluster: Cluster) => {
   const leader = cluster.leader
   if (!leader) return false
-  return cluster.nodes.every((n) => !n.alive || n.commitIndex === leader.log.length)
+  return cluster.nodes.every((n) => !n.alive || n.commitIndex === leader.lastLogIndex)
 }
 
 /**
@@ -94,7 +94,7 @@ export const TOUR: readonly TourStep[] = [
     ],
     enter: (ctl) => {
       for (let i = 0; i < 3; i++) ctl.act({ type: 'write' })
-      ctl.playUntil((c) => allCommitted(c) && (c.leader?.log.length ?? 0) >= 4)
+      ctl.playUntil((c) => allCommitted(c) && (c.leader?.lastLogIndex ?? 0) >= 4)
     },
   },
   {
@@ -140,7 +140,7 @@ export const TOUR: readonly TourStep[] = [
       ctl.act({ type: 'write' })
       ctl.act({ type: 'write' })
       const leader = ctl.cluster.leader
-      const length = leader?.log.length ?? 0
+      const length = leader?.lastLogIndex ?? 0
       ctl.playUntil(() => leader !== null && leader.commitIndex >= length)
     },
   },

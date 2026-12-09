@@ -4,6 +4,7 @@ import { interactiveConfig } from '../src/sim/config'
 import { caseConfig } from '../src/sim/fuzz'
 import type { RaftNode } from '../src/sim/raft'
 import { onlyBug, PINNED } from '../src/sim/scenarios'
+import { extendDigest } from '../src/sim/snapshot'
 import { type ExtensionFlags, NO_BUGS, NO_EXTENSIONS } from '../src/sim/types'
 import { fingerprint, logsOf } from './helpers'
 
@@ -33,7 +34,7 @@ describe('Cluster: normal operation', () => {
     cluster.runUntil(cluster.now + 500)
     const logs = logsOf(cluster)
     expect(new Set(logs).size).toBe(1)
-    expect(leader.log.map((e) => e.cmd)).toEqual(['noop', 'w1', 'w2', 'w3'])
+    expect(leader.entries.map((e) => e.cmd)).toEqual(['noop', 'w1', 'w2', 'w3'])
     for (const node of cluster.nodes) expect(node.commitIndex).toBe(4)
     expect(cluster.stats.writes).toBe(3)
     expect(cluster.oracle.committed).toHaveLength(4)
@@ -54,7 +55,7 @@ describe('Cluster: normal operation', () => {
     const { cluster, leader } = electedCluster()
     cluster.act({ type: 'write' })
     cluster.runUntil(cluster.now + 300)
-    const committed = leader.log.slice(0, leader.commitIndex)
+    const committed = leader.entries.slice(0, leader.commitIndex)
     cluster.act({ type: 'crashLeader', restartAfter: 400 })
     expect(leader.alive).toBe(false)
     cluster.runUntil(cluster.now + 1500)
@@ -62,7 +63,7 @@ describe('Cluster: normal operation', () => {
     expect(next).not.toBeNull()
     expect(next?.id).not.toBe(leader.id)
     expect(next?.currentTerm).toBeGreaterThan(leader.currentTerm - 1)
-    expect(next?.log.slice(0, committed.length)).toEqual(committed)
+    expect(next?.entries.slice(0, committed.length)).toEqual(committed)
     // The old leader restarted and caught up as a follower.
     expect(leader.alive).toBe(true)
     expect(leader.role).toBe('follower')
@@ -80,7 +81,7 @@ describe('Cluster: normal operation', () => {
 
     // Split brain, safely: the old leader still thinks it leads, but cannot commit.
     expect(old.role).toBe('leader')
-    expect(old.log.map((e) => e.cmd)).toEqual(['noop', 'w1', 'w2'])
+    expect(old.entries.map((e) => e.cmd)).toEqual(['noop', 'w1', 'w2'])
     expect(old.commitIndex).toBe(1)
     const fresh = cluster.leader as RaftNode
     expect(fresh.id).not.toBe(old.id)
@@ -88,14 +89,14 @@ describe('Cluster: normal operation', () => {
 
     cluster.act({ type: 'write' })
     cluster.runUntil(cluster.now + 500)
-    expect(fresh.log.at(-1)?.cmd).toBe('w3')
-    expect(fresh.commitIndex).toBe(fresh.log.length)
+    expect(fresh.entries.at(-1)?.cmd).toBe('w3')
+    expect(fresh.commitIndex).toBe(fresh.entries.length)
 
     cluster.act({ type: 'heal' })
     cluster.runUntil(cluster.now + 1000)
     expect(old.role).toBe('follower')
     expect(new Set(logsOf(cluster)).size).toBe(1)
-    const cmds = old.log.map((e) => e.cmd)
+    const cmds = old.entries.map((e) => e.cmd)
     expect(cmds).toContain('w3')
     expect(cmds).not.toContain('w1')
     expect(cmds).not.toContain('w2')
@@ -291,7 +292,7 @@ describe('Cluster: PreVote stops a rejoining node from disrupting the leader', (
     expect(cluster.trace.some((t) => t.kind === 'stepDown')).toBe(false)
     expect(loner.role).toBe('follower')
     expect(new Set(logsOf(cluster)).size).toBe(1)
-    expect(loner.commitIndex).toBe(leader.log.length)
+    expect(loner.commitIndex).toBe(leader.entries.length)
     expect(cluster.violation).toBeNull()
   })
 
@@ -328,9 +329,9 @@ describe('Cluster: CheckQuorum makes a leader cut off in a minority step down', 
     const { cluster, leader, term } = isolate(1, NO_EXTENSIONS)
     expect(leader.role).toBe('leader')
     expect(leader.currentTerm).toBe(term)
-    const before = leader.log.length
+    const before = leader.entries.length
     cluster.act({ type: 'write', target: leader.id })
-    expect(leader.log.length).toBe(before + 1)
+    expect(leader.entries.length).toBe(before + 1)
     expect(cluster.violation).toBeNull()
   })
 
@@ -342,10 +343,10 @@ describe('Cluster: CheckQuorum makes a leader cut off in a minority step down', 
     expect(stepDown?.term).toBe(term)
     expect(leader.role).not.toBe('leader')
     const rejected = cluster.stats.rejectedWrites
-    const before = leader.log.length
+    const before = leader.entries.length
     cluster.act({ type: 'write', target: leader.id })
     expect(cluster.stats.rejectedWrites).toBe(rejected + 1)
-    expect(leader.log.length).toBe(before)
+    expect(leader.entries.length).toBe(before)
     // The majority side elects its own leader meanwhile.
     expect(cluster.leader?.currentTerm).toBeGreaterThan(term)
     cluster.runUntil(cluster.now + 2000)
@@ -371,5 +372,78 @@ describe('Cluster: CheckQuorum makes a leader cut off in a minority step down', 
     expect(cluster.leader).not.toBeNull()
     expect(new Set(logsOf(cluster)).size).toBe(1)
     expect(cluster.violation).toBeNull()
+  })
+})
+
+describe('Cluster: a follower too far behind catches up from the leader snapshot', () => {
+  /** Crash a follower, commit 20 writes without it, then bring it back. */
+  function lagging(extensions: ExtensionFlags) {
+    const cluster = new Cluster(interactiveConfig(3, NO_BUGS, extensions))
+    cluster.runUntil(1000)
+    const leader = cluster.leader as RaftNode
+    const follower = cluster.nodes.find((n) => n.id !== leader.id) as RaftNode
+    cluster.act({ type: 'crash', node: follower.id })
+    for (let i = 0; i < 20; i++) {
+      cluster.act({ type: 'write' })
+      cluster.runUntil(cluster.now + 40)
+    }
+    cluster.runUntil(cluster.now + 500)
+    const compactedBeforeRestart = leader.snapshot.lastIncludedIndex
+    cluster.act({ type: 'restart', node: follower.id })
+    cluster.runUntil(cluster.now + 1500)
+    return { cluster, leader, follower, compactedBeforeRestart }
+  }
+  const snapshots = { ...NO_EXTENSIONS, snapshots: true }
+
+  it('the leader compacts past the follower log and sends its snapshot instead of entries', () => {
+    const { cluster, leader, follower, compactedBeforeRestart } = lagging(snapshots)
+    expect(compactedBeforeRestart).toBeGreaterThan(1)
+    const install = `S${follower.id + 1} installed a snapshot from S${leader.id + 1}`
+    expect(cluster.trace.some((t) => t.kind === 'snapshot' && t.detail.startsWith(install))).toBe(true)
+    expect(follower.snapshot.lastIncludedIndex).toBeGreaterThanOrEqual(compactedBeforeRestart)
+    expect(follower.commitIndex).toBe(leader.commitIndex)
+    expect(follower.lastLogIndex).toBe(leader.lastLogIndex)
+    expect(leader.entries.length).toBeLessThan(leader.lastLogIndex)
+    expect(cluster.violation).toBeNull()
+  })
+
+  it('every server ends with the same state machine, compacted or not', () => {
+    const { cluster, leader } = lagging(snapshots)
+    const last = leader.commitIndex
+    const states = cluster.nodes.map((n) => {
+      const digest = n.snapshot.digest
+      return extendDigest(digest, n.entries.slice(0, last - n.snapshot.lastIncludedIndex))
+    })
+    expect(new Set(states).size).toBe(1)
+    expect(cluster.oracle.committed).toHaveLength(last)
+  })
+
+  it('the oracle catches a server whose snapshot was tampered with', () => {
+    const cluster = new Cluster(interactiveConfig(3, NO_BUGS, snapshots))
+    cluster.runUntil(1000)
+    const leader = cluster.leader as RaftNode
+    for (let i = 0; i < 12; i++) {
+      cluster.act({ type: 'write' })
+      cluster.runUntil(cluster.now + 40)
+    }
+    expect(leader.snapshot.lastIncludedIndex).toBeGreaterThan(0)
+    const victim = cluster.nodes.find((n) => n.id !== leader.id) as RaftNode
+    expect(victim.snapshot.lastIncludedIndex).toBeGreaterThan(0)
+    victim.snapshot = { ...victim.snapshot, digest: victim.snapshot.digest ^ 1 }
+    cluster.act({ type: 'crash', node: victim.id })
+    for (let i = 0; i < 12; i++) {
+      cluster.act({ type: 'write' })
+      cluster.runUntil(cluster.now + 40)
+    }
+    cluster.act({ type: 'restart', node: victim.id })
+    cluster.runUntil(cluster.now + 3000)
+    expect(cluster.violation?.invariant).toBe('logMatching')
+  })
+
+  it('is off by default: the follower catches up entry by entry and nothing is compacted', () => {
+    const { cluster, leader, follower } = lagging(NO_EXTENSIONS)
+    expect(cluster.trace.some((t) => t.kind === 'snapshot')).toBe(false)
+    expect(leader.entries).toHaveLength(leader.lastLogIndex)
+    expect(follower.commitIndex).toBe(leader.commitIndex)
   })
 })

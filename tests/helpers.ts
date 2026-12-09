@@ -7,6 +7,8 @@ export const EXTENSION_SETS: Record<string, ExtensionFlags> = {
   PreVote: { ...NO_EXTENSIONS, preVote: true },
   CheckQuorum: { ...NO_EXTENSIONS, checkQuorum: true },
   'PreVote and CheckQuorum': { ...NO_EXTENSIONS, preVote: true, checkQuorum: true },
+  Snapshots: { ...NO_EXTENSIONS, snapshots: true },
+  'All three': { preVote: true, checkQuorum: true, snapshots: true },
 }
 
 /** A fingerprint of everything observable about a run: its trace and every node's state. */
@@ -17,7 +19,9 @@ export function fingerprint(cluster: Cluster): number {
     role: n.role,
     alive: n.alive,
     commit: n.commitIndex,
-    log: n.log,
+    log: n.entries,
+    // Only present once a snapshot exists, so runs without one hash as they always did.
+    ...(n.snapshot.lastIncludedIndex > 0 ? { snapshot: n.snapshot } : {}),
   }))
   return hashString(
     JSON.stringify({
@@ -31,4 +35,4 @@ export function fingerprint(cluster: Cluster): number {
 }
 
 export const logsOf = (cluster: Cluster) =>
-  cluster.nodes.map((n) => n.log.map((e) => `${e.cmd}@${e.term}`).join(' '))
+  cluster.nodes.map((n) => n.entries.map((e) => `${e.cmd}@${e.term}`).join(' '))

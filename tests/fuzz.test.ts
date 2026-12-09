@@ -99,7 +99,8 @@ describe('fuzz: extensions in a case', () => {
 // first hit), and pinned seeds for the bugs whose first hit is too deep for it.
 // PreVote suppresses most failed elections, and the Figure 8 schedule behind
 // commitPriorTerm needs a run of them, so its first hit moves from seed 77 to 9303
-// (1276 with CheckQuorum as well). CheckQuorum alone leaves every first hit in place.
+// (1276 with CheckQuorum as well, 6481 with all three). CheckQuorum alone leaves every
+// first hit in place; snapshots alone move forgetVoteOnRestart from 213 to 86.
 interface ExtensionFuzz {
   readonly budget: Partial<Record<BugName, number>>
   readonly pinned: Partial<Record<BugName, number>>
@@ -112,6 +113,11 @@ const EXTENSION_FUZZ: Record<string, ExtensionFuzz> = {
   'PreVote and CheckQuorum': {
     budget: { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 },
     pinned: firstHits('PreVote and CheckQuorum'),
+  },
+  Snapshots: { budget: BUDGET, pinned: {} },
+  'All three': {
+    budget: { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 },
+    pinned: { commitPriorTerm: 6481 },
   },
 }
 
