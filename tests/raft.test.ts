@@ -878,6 +878,27 @@ describe('RaftNode: log compaction and InstallSnapshot (paper section 7)', () =>
     expect(snapshotsTo(node.onClientRequest('w8') as Effect[])).toEqual([])
   })
 
+  it('does not resend the newer snapshot when a late reply to the older one arrives', () => {
+    const { node } = compactedLeader()
+    node.onClientRequest('w6')
+    for (const cmd of ['w7', 'w8', 'w9']) node.onClientRequest(cmd)
+    node.onMessage(1, ok(1, 10), 0)
+    node.onMessage(2, ok(1, 10), 0)
+    for (const cmd of ['w10', 'w11', 'w12', 'w13']) node.onClientRequest(cmd)
+    node.onMessage(1, ok(1, 14), 0)
+    node.onMessage(2, ok(1, 14), 0)
+    expect(node.snapshot.lastIncludedIndex).toBe(10)
+    // The snapshot through index 10 is now outstanding for S4; the one through index 4 was answered late.
+    const sent = node.onClientRequest('w14') as Effect[]
+    expect(sent.some((x) => x.kind === 'send' && x.to === 3 && x.msg.type === 'InstallSnapshot')).toBe(true)
+    const late = node.onMessage(3, installed(1, 4), 60)
+    expect(late.some((x) => x.kind === 'send' && x.msg.type === 'InstallSnapshot')).toBe(false)
+    // The reply to the outstanding snapshot clears it, and the follower is fed entries.
+    const answered = node.onMessage(3, installed(1, 10), 61)
+    expect(only(answered, 'AppendEntries')).toHaveLength(1)
+    expect(only(answered, 'InstallSnapshot')).toHaveLength(0)
+  })
+
   it('sends a newer snapshot to a lagging follower at once, even with an older one outstanding', () => {
     const { node } = compactedLeader()
     node.onClientRequest('w6')

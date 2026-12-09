@@ -467,7 +467,8 @@ export class RaftNode {
   private handleInstallSnapshotReply(from: NodeId, msg: InstallSnapshotReply, effects: Effect[]): void {
     if (this.role !== 'leader' || msg.term !== this.currentTerm) return
     if (this.config.checkQuorum) this.heardFrom.add(from)
-    this.snapshotInFlight.delete(from)
+    // Only the answer to the snapshot still outstanding clears it; a late reply to an older one must not.
+    if (this.snapshotInFlight.get(from) === msg.matchIndex) this.snapshotInFlight.delete(from)
     this.recordProgress(from, msg.matchIndex, effects)
   }
 
