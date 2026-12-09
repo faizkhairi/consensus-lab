@@ -152,12 +152,14 @@ export const REACH: readonly Reach[] = [
     within: ['forgetVoteOnRestart', 'skipUpToDateCheck'],
     firstHit: { commitPriorTerm: 1276 },
   },
-  { extensions: ['snapshots'], within: BUG_NAMES, firstHit: {} },
+  // A leader sends a lagging follower one snapshot at a time, so there is less message traffic
+  // for the Figure 8 schedule to ride on than a snapshot per write would give.
   {
-    extensions: ['preVote', 'checkQuorum', 'snapshots'],
+    extensions: ['snapshots'],
     within: ['forgetVoteOnRestart', 'skipUpToDateCheck'],
-    firstHit: { commitPriorTerm: 6481 },
+    firstHit: { commitPriorTerm: 2319 },
   },
+  { extensions: ['preVote', 'checkQuorum', 'snapshots'], within: BUG_NAMES, firstHit: {} },
 ]
 
 const activeNames = (extensions: ExtensionFlags | undefined): readonly ExtensionName[] =>

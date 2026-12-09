@@ -78,6 +78,12 @@ export class RaftNode {
   readonly heardFrom = new Set<NodeId>()
   /** CheckQuorum: heartbeats sent since the last check. */
   quorumBeats = 0
+  /**
+   * Leader: the lastIncludedIndex of the InstallSnapshot sent to a peer and not yet answered.
+   * It stops every client write and every reply from repeating the same snapshot to a peer
+   * that is already receiving it; only the heartbeat tick resends, so a lost one recovers.
+   */
+  readonly snapshotInFlight = new Map<NodeId, number>()
   readonly nextIndex: number[]
   readonly matchIndex: number[]
 
@@ -211,7 +217,7 @@ export class RaftNode {
       this.stepDownForQuorum(now, effects)
       return effects
     }
-    for (const peer of this.peers) this.sendAppend(peer, effects)
+    for (const peer of this.peers) this.sendAppend(peer, effects, true)
     effects.push({ kind: 'heartbeatTimer', at: now + this.config.heartbeatInterval })
     return effects
   }
@@ -461,6 +467,7 @@ export class RaftNode {
   private handleInstallSnapshotReply(from: NodeId, msg: InstallSnapshotReply, effects: Effect[]): void {
     if (this.role !== 'leader' || msg.term !== this.currentTerm) return
     if (this.config.checkQuorum) this.heardFrom.add(from)
+    this.snapshotInFlight.delete(from)
     this.recordProgress(from, msg.matchIndex, effects)
   }
 
@@ -509,6 +516,7 @@ export class RaftNode {
     this.leaderId = this.id
     this.heardFrom.clear()
     this.quorumBeats = 0
+    this.snapshotInFlight.clear()
     for (const peer of this.peers) {
       this.nextIndex[peer] = this.lastLogIndex + 1
       this.matchIndex[peer] = 0
@@ -568,11 +576,14 @@ export class RaftNode {
     effects.push({ kind: 'logAppended', from: this.lastLogIndex })
   }
 
-  private sendAppend(peer: NodeId, effects: Effect[]): void {
+  /** `heartbeat` marks the periodic tick, the one send allowed to repeat a snapshot still unanswered. */
+  private sendAppend(peer: NodeId, effects: Effect[], heartbeat = false): void {
     const prevLogIndex = (this.nextIndex[peer] ?? 1) - 1
     const base = this.snapshot.lastIncludedIndex
     // The entries this follower needs next were compacted: send the snapshot instead.
     if (prevLogIndex < base) {
+      if (!heartbeat && this.snapshotInFlight.get(peer) === base) return
+      this.snapshotInFlight.set(peer, base)
       const msg: InstallSnapshot = {
         type: 'InstallSnapshot',
         term: this.currentTerm,

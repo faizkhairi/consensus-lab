@@ -229,8 +229,10 @@ In fuzz runs with snapshots on, followers install a snapshot in 296 of the first
 | Mode                  | Snapshots only | PreVote, CheckQuorum and snapshots |
 | --------------------- | -------------- | ---------------------------------- |
 | correct (no bugs)     | none           | none                               |
-| `commitPriorTerm`     | 77             | 6,481                              |
-| `forgetVoteOnRestart` | 86             | 67                                 |
-| `skipUpToDateCheck`   | 1              | 4                                  |
+| `commitPriorTerm`     | 2,319          | 569                                |
+| `forgetVoteOnRestart` | 198            | 67                                 |
+| `skipUpToDateCheck`   | 1              | 1                                  |
+
+A leader sends a follower that needs compacted entries one InstallSnapshot at a time: further writes and replies do not repeat it while it is unanswered, and only the heartbeat tick resends, so a lost snapshot is recovered. With fewer redundant messages the fuzzer reaches different schedules, which is why the first failing seeds above differ from textbook Raft.
 
 A follower that replies to an AppendEntries that lies wholly inside its snapshot says it matches the leader up to the snapshot, without comparing logs. That is sound only because every leader holds the committed entries (Leader Completeness); with an injected bug that breaks it, first-hit seeds can shift with snapshots on.

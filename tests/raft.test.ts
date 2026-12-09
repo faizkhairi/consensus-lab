@@ -862,6 +862,39 @@ describe('RaftNode: log compaction and InstallSnapshot (paper section 7)', () =>
     expect(again.some((x) => x.kind === 'snapshot')).toBe(false)
   })
 
+  it('sends a lagging follower one snapshot per writes, and resends only on the heartbeat tick', () => {
+    const { node } = compactedLeader()
+    const snapshotsTo = (effects: Effect[]) =>
+      effects.flatMap((x) => (x.kind === 'send' && x.msg.type === 'InstallSnapshot' ? [x.to] : []))
+    expect(snapshotsTo(node.onClientRequest('w6') as Effect[])).toEqual([3, 4])
+    // Still outstanding for the same snapshot: more writes do not repeat it.
+    expect(snapshotsTo(node.onClientRequest('w7') as Effect[])).toEqual([])
+    // A lost snapshot is recovered on the heartbeat tick.
+    expect(snapshotsTo(node.onHeartbeatTimeout(50))).toEqual([3, 4])
+    // Once S4 answers, it is fed entries; S5 still has its snapshot outstanding.
+    const reply = node.onMessage(3, installed(1, 4), 60)
+    expect(snapshotsTo(reply)).toEqual([])
+    expect(only(reply, 'AppendEntries')).toHaveLength(1)
+    expect(snapshotsTo(node.onClientRequest('w8') as Effect[])).toEqual([])
+  })
+
+  it('sends a newer snapshot to a lagging follower at once, even with an older one outstanding', () => {
+    const { node } = compactedLeader()
+    node.onClientRequest('w6')
+    for (const cmd of ['w7', 'w8', 'w9']) node.onClientRequest(cmd)
+    node.onMessage(1, ok(1, 10), 0)
+    node.onMessage(2, ok(1, 10), 0)
+    for (const cmd of ['w10', 'w11', 'w12', 'w13']) node.onClientRequest(cmd)
+    node.onMessage(1, ok(1, 14), 0)
+    node.onMessage(2, ok(1, 14), 0)
+    expect(node.snapshot.lastIncludedIndex).toBe(10)
+    const effects = node.onClientRequest('w14') as Effect[]
+    const toS4 = effects.flatMap((x) =>
+      x.kind === 'send' && x.to === 3 && x.msg.type === 'InstallSnapshot' ? [x.msg.lastIncludedIndex] : [],
+    )
+    expect(toS4).toEqual([node.snapshot.lastIncludedIndex])
+  })
+
   it('counts a snapshot reply as contact for CheckQuorum', () => {
     const { node } = compactedLeader({ ...SNAP, checkQuorum: true })
     node.heardFrom.clear()
