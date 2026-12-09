@@ -2,7 +2,7 @@ import { INVARIANT_INFO } from '../sim/invariants'
 import { BUG_INFO, PINNED } from '../sim/scenarios'
 import { BUG_NAMES } from '../sim/types'
 import type { SimController } from './controller'
-import { replaySession } from './tour'
+import { replaySession, TEXTBOOK_NOTE } from './tour'
 import { useSim } from './useSim'
 
 interface Props {
@@ -27,6 +27,7 @@ export function BugPanel({ ctl }: Props) {
 
   return (
     <div className="flex flex-col gap-4 text-sm">
+      <p className="text-xs text-slate-400">Replaying a pinned counterexample: {TEXTBOOK_NOTE}</p>
       {BUG_NAMES.map((name) => {
         const info = BUG_INFO[name]
         const checked = bugs[name]

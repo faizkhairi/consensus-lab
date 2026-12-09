@@ -116,6 +116,20 @@ test('the fuzzer says when PreVote makes the chosen bug too rare for the hunt', 
   await expect(page.getByRole('note').filter({ hasText: 'rarely found' })).toHaveCount(0)
 })
 
+test('a pinned bug replay says it runs without the Raft extensions', async ({ page }) => {
+  await page.goto('./')
+  const toggle = page.getByRole('switch', { name: 'PreVote' })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: 'Inject a bug' }).click()
+  await expect(
+    page.getByText(/This run is textbook Raft, so the Raft extensions are switched off/),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Replay a pinned counterexample' }).first().click()
+  await page.getByRole('tab', { name: 'Controls' }).click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+})
+
 test('clicking a server crashes it and labels it down', async ({ page }) => {
   await page.goto('./')
   const cluster = page.getByRole('region', { name: 'Cluster' })

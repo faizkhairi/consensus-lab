@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SimController } from '../src/ui/controller'
-import { interactiveSession, TOUR, TOUR_SEED } from '../src/ui/tour'
+import { interactiveSession, TEXTBOOK_NOTE, TOUR, TOUR_SEED } from '../src/ui/tour'
 
 /** Walk the tour headlessly and report how each step ended. */
 function walk() {
@@ -48,5 +48,21 @@ describe('guided tour', () => {
   it('starts with a single candidate winning the first election', () => {
     const { steps } = walk()
     expect(steps[0]?.candidacies).toBe(1)
+  })
+})
+
+describe('guided tour with extensions on', () => {
+  it('says so in every step that loads a textbook run over a session with extensions', () => {
+    const dropped = TOUR.filter((step) => {
+      const ctl = new SimController(interactiveSession(TOUR_SEED, { preVote: true }))
+      step.enter(ctl)
+      return ctl.session.extensions === undefined
+    })
+    expect(dropped.map((step) => step.title)).toEqual([
+      'Leader election',
+      'A subtle bug: Figure 8',
+      'One crash, two leaders',
+    ])
+    for (const step of dropped) expect(step.body).toContain(TEXTBOOK_NOTE)
   })
 })

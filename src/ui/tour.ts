@@ -50,6 +50,13 @@ const allCommitted = (cluster: Cluster) => {
   return cluster.nodes.every((n) => !n.alive || n.commitIndex === leader.log.length)
 }
 
+/**
+ * Replays and the tour load textbook sessions: the pinned counterexamples were found without any
+ * extension, so the same schedule would not fail with one on. Said wherever a load does this.
+ */
+export const TEXTBOOK_NOTE =
+  'This run is textbook Raft, so the Raft extensions are switched off while it plays. Switch them on again in Controls afterwards.'
+
 export const TOUR: readonly TourStep[] = [
   {
     title: 'Leader election',
@@ -57,6 +64,7 @@ export const TOUR: readonly TourStep[] = [
       'Five servers start as followers. Each waits for a randomized election timeout, drawn as the ring around it.',
       'The first to time out becomes a candidate for term 1 and sends RequestVote to the others (amber dots). ' +
         'Three votes out of five make it leader.',
+      TEXTBOOK_NOTE,
     ],
     panel: 'controls',
     enter: (ctl) => {
@@ -145,6 +153,7 @@ export const TOUR: readonly TourStep[] = [
       'S2 leads term 10 and commits old term-6 entries, although its own term-10 no-op has reached no other ' +
         'server. Then S5, whose log ends in term 8, wins term 13 without one of those committed entries. The ' +
         'oracle flags Leader Completeness the moment S5 is elected.',
+      TEXTBOOK_NOTE,
     ],
     panel: 'bugs',
     enter: (ctl) => {
@@ -160,6 +169,7 @@ export const TOUR: readonly TourStep[] = [
       'Another bug: votedFor lives only in memory. S4 votes in term 2, crashes, restarts 5 ms later with no ' +
         'memory of that vote, and votes again for the rival candidate. S1 and S5 both win term 2.',
       'The fuzzer found this in a run with 83 faults and shrank it to this single crash.',
+      TEXTBOOK_NOTE,
     ],
     panel: 'bugs',
     enter: (ctl) => {
