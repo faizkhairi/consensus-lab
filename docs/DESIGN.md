@@ -39,7 +39,9 @@ Implemented:
 - a no-op entry appended when a leader is elected, so entries from earlier terms become committable promptly;
 - persistence: `currentTerm`, `votedFor` and the log survive a crash; everything else is volatile.
 
-Not implemented (see the README roadmap): membership changes, log compaction and snapshots, PreVote, CheckQuorum and leader leases, client sessions and linearizable reads.
+Optional, off by default: PreVote (section 9).
+
+Not implemented (see the README roadmap): membership changes, log compaction and snapshots, CheckQuorum and leader leases, client sessions and linearizable reads.
 
 ## 3. The oracle
 
@@ -114,7 +116,9 @@ The seed stays fixed throughout, so each candidate is replayed deterministically
 
 `src/ui/controller.ts` owns the running cluster and knows nothing about the DOM. The page drives it from `requestAnimationFrame` (at 1x, 100 ms of virtual time per real second, so individual messages are visible), and React subscribes to a version counter with `useSyncExternalStore`, so there is no React state update per simulation event.
 
-Time travel is re-simulation. Scrubbing backwards rebuilds the cluster from its session and replays to the target, which takes milliseconds at this scale. Acting after scrubbing back discards the old future and starts a new branch. A share link encodes the session and the current time in the URL fragment, and the decoder validates every field before use. Opening a link replays the run synchronously, so links are limited to the first 10 minutes of simulated time (`MAX_SHARED_TIME`); a longer time would freeze the page.
+Switching a Raft extension under Controls reloads the current seed and its scheduled faults from t = 0, because an extension changes behaviour from the first event; operator actions recorded so far are dropped. The legend shows an extension's message types only while it is on.
+
+Time travel is re-simulation. Scrubbing backwards rebuilds the cluster from its session and replays to the target, which takes milliseconds at this scale. Acting after scrubbing back discards the old future and starts a new branch. A share link encodes the session and the current time in the URL fragment, and the decoder validates every field before use. Switched-on extensions travel as an optional `x` list of names; a link without `x` is textbook Raft, and an unknown name rejects the link rather than being ignored. Opening a link replays the run synchronously, so links are limited to the first 10 minutes of simulated time (`MAX_SHARED_TIME`); a longer time would freeze the page.
 
 The fuzzer runs in a Web Worker in slices of 25 seeds and yields between slices, so the page stays responsive and a stop request takes effect promptly.
 
@@ -136,3 +140,35 @@ The social card `public/og.png` is a 1200x630 screenshot of the built site opene
 | end to end (Playwright)                | election on load, share-link replay and its violation banner, crashing a server by clicking it, the Inject a bug shortcut, the phone playback dock (no horizontal scroll at 320 px), tour, fuzz and replay, zero console errors, axe with no serious or critical findings at desktop and phone widths |
 
 Coverage of `src/sim` is enforced at 90% lines, functions and statements and 80% branches.
+
+## 9. Raft extensions
+
+Extensions from Ongaro's PhD thesis, *Consensus: Bridging Theory and Practice* (Stanford, 2014). Each is a field on `RaftConfig` set by `ExtensionFlags`, and each is off by default in both timing profiles. Off means the code path is not taken and no extra random numbers are drawn, so a run with every extension off is identical to a run from before they existed. `tests/golden.test.ts` pins run fingerprints taken on the commit before the first extension to prove it.
+
+### PreVote
+
+Thesis section 9.6 (and section 4.2.3 on disruptive servers). Without it, a server cut off from the cluster times out again and again, raising its term each time. When it reconnects, its higher term makes the leader step down, even though the leader was healthy and the returning server's log is usually too stale to win.
+
+With `preVote` on, an election timeout makes a follower a **pre-candidate** instead of a candidate. It keeps its term and vote, and sends `PreVote` carrying the term it would use (`currentTerm + 1`) and its last log index and term. A server grants a pre-vote only if all of these hold:
+
+- the proposed term is above its own;
+- it is not the leader itself;
+- it has not heard from a leader for at least the minimum election timeout;
+- the pre-candidate's log is at least as up to date as its own (section 5.4.1).
+
+Granting changes nothing on the voter: not its term, not its vote, not its election timer. A `PreVote` with a higher term does not make the receiver step down, unlike every other message. The reply carries the voter's real term, so a pre-candidate that hears of a higher term steps down as usual. Once a majority (counting itself) grants, the pre-candidate starts a normal election with `currentTerm + 1`. Replies for an earlier round, or from a server that has moved on, are ignored. A crash clears the round and the record of leader contact.
+
+The leader-contact check is what stops the disruption: the servers still talking to the leader refuse, so the returning server never collects a majority and its term stays where it was. `tests/cluster.test.ts` isolates one follower for 3 seconds and heals it. Without PreVote its term climbs from 1 to 15 and the leader steps down on reconnect. With PreVote its term stays at 1, the same leader keeps the same term, and the returning server catches up through ordinary AppendEntries. A crashed leader is still replaced, because then no server hears from a leader.
+
+The `skipUpToDateCheck` bug skips the log comparison for pre-votes as well as votes.
+
+Effect on the fuzzer, measured over consecutive seeds from 1 with the same fault schedules:
+
+| Mode                  | First seed that fails, without PreVote | With PreVote |
+| --------------------- | -------------------------------------- | ------------ |
+| correct (no bugs)     | none                                   | none         |
+| `commitPriorTerm`     | 77                                     | 9,303        |
+| `forgetVoteOnRestart` | 213                                    | 164          |
+| `skipUpToDateCheck`   | 1                                      | 1            |
+
+PreVote removes most failed elections: over the first 300 correct-mode seeds, the highest term reached falls from 19.4 to 7.7 on average, while the number of leaders elected falls only from 6.6 to 5.4. The Figure 8 schedule behind `commitPriorTerm` needs a run of elections in rising terms with crashes in between, so the fuzzer reaches it far less often. The bug is still there and still caught; the unit suite pins seed 9303 for it, and the deep fuzz gate checks the other two bugs with PreVote on.
