@@ -39,9 +39,9 @@ Implemented:
 - a no-op entry appended when a leader is elected, so entries from earlier terms become committable promptly;
 - persistence: `currentTerm`, `votedFor` and the log survive a crash; everything else is volatile.
 
-Optional, off by default: PreVote (section 9).
+Optional, off by default: PreVote and CheckQuorum (section 9).
 
-Not implemented (see the README roadmap): membership changes, log compaction and snapshots, CheckQuorum and leader leases, client sessions and linearizable reads.
+Not implemented (see the README roadmap): membership changes, log compaction and snapshots, leader leases, client sessions and linearizable reads.
 
 ## 3. The oracle
 
@@ -172,3 +172,21 @@ Effect on the fuzzer, measured over consecutive seeds from 1 with the same fault
 | `skipUpToDateCheck`   | 1                                      | 1            |
 
 PreVote removes most failed elections: over the first 300 correct-mode seeds, the highest term reached falls from 19.4 to 7.7 on average, while the number of leaders elected falls only from 6.6 to 5.4. The Figure 8 schedule behind `commitPriorTerm` needs a run of elections in rising terms with crashes in between, so the fuzzer reaches it far less often. The bug is still there and still caught; the unit suite pins seed 9303 for it, and the deep fuzz gate checks the other two bugs with PreVote on. The fuzzer panel reads the same table as the deep gate (`REACH` in `src/sim/scenarios.ts`) and warns, before and after a hunt, when the chosen bug needs more seeds than the hunt runs, so a clean 5,000-seed hunt for `commitPriorTerm` with PreVote on is not mistaken for a clean bill. A combination of extensions with no row in that table is called unmeasured in the same words: a clean hunt there proves little, and a test walks every combination of extension switches to keep it that way.
+
+### CheckQuorum
+
+Thesis section 6.2. In textbook Raft a leader cut off in a minority keeps its role until it hears a higher term, which can take as long as the partition lasts. It keeps accepting client writes that it can never commit, and a client talking to it sees a live leader while the majority side has already elected another.
+
+With `checkQuorum` on, the leader records which followers answered an AppendEntries in its current term (any reply counts, success or not). Every `ceil(electionTimeoutMax / heartbeatInterval)` heartbeats, a window of at least one full election timeout, it checks that the followers it heard from plus itself form a majority, then starts the next window with an empty set. If they do not, it steps down:
+
+- it becomes a follower in the **same** term (nothing it heard justifies a new term), with no known leader;
+- it stops its heartbeat timer and starts an election timer, like any follower;
+- client writes sent to it are rejected from then on.
+
+The check rides on the heartbeat that is already scheduled, so it adds no timer and draws no random numbers while the leader stays in contact. Both the window and the set start over when a node becomes leader and when it crashes. The trace reports the step-down as "lost contact with a majority", distinct from stepping down on a higher term.
+
+`tests/cluster.test.ts` isolates the leader of five with one follower: without CheckQuorum it is still leader 1.5 seconds later and appends a write it cannot commit; with CheckQuorum it steps down within two election timeouts and rejects the write. The control isolates the leader with two followers, three of five, which is a majority, so it keeps leading. Combined with PreVote, the deposed leader also stays at its term: its side of the partition never gathers a majority of pre-votes.
+
+The thesis pairs CheckQuorum with servers ignoring RequestVote while they still hear from a leader (section 4.2.3). That rule is not modelled separately here; PreVote's leader-contact check covers the same ground for pre-votes.
+
+CheckQuorum on its own leaves every bug's first failing seed in the table above unchanged (77, 213 and 1), though it changes about half of the first 300 correct-mode runs. With PreVote as well, `commitPriorTerm` first fails at seed 1,276, `forgetVoteOnRestart` at 164 and `skipUpToDateCheck` at 1.
