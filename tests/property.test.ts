@@ -39,7 +39,11 @@ function run(config: SimConfig, faults: readonly TimedAction[], until: number): 
   return cluster
 }
 
-describe('properties over random fault schedules', () => {
+// 150 random runs of 6 s each take 2 to 4 s alone and more than 5 s under coverage on a busy
+// machine, which is vitest's default limit, so the property suites get the budget the fuzz hunts have.
+const SLOW = 30_000
+
+describe('properties over random fault schedules', { timeout: SLOW }, () => {
   it('never violates a safety invariant (fuzzing profile)', () => {
     fc.assert(
       fc.property(seed, schedule, (s, faults) => {
@@ -92,7 +96,7 @@ describe('properties over random fault schedules', () => {
 })
 
 /** Each switched-on extension set must keep every property textbook Raft has. */
-describe.each(Object.entries(EXTENSION_SETS))('properties with %s', (_, extensions) => {
+describe.each(Object.entries(EXTENSION_SETS))('properties with %s', { timeout: SLOW }, (_, extensions) => {
   it('never violates a safety invariant (fuzzing profile)', () => {
     fc.assert(
       fc.property(seed, schedule, (s, faults) => {
