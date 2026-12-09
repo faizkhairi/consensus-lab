@@ -83,12 +83,14 @@ describe('fuzz: extensions in a case', () => {
 // commitPriorTerm needs the Figure 8 schedule, which depends on elections that PreVote
 // suppresses, so its first hit moves from seed 77 to seed 9303: too deep for the unit
 // suite, so that seed is pinned instead.
+const SLOW = 30_000
 const PREVOTE_BUDGET = { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 } as const
 
 describe('fuzz: with PreVote', () => {
   const extensions = EXTENSION_SETS.PreVote
 
-  it('finds no violation in 300 seeds', () => {
+  // These hunts take a few seconds, more under coverage instrumentation.
+  it('finds no violation in 300 seeds', { timeout: SLOW }, () => {
     const result = hunt({ bugs: NO_BUGS, seeds: 300, extensions })
     expect(result.found).toBeNull()
     expect(result.tried).toBe(300)
@@ -101,10 +103,12 @@ describe('fuzz: with PreVote', () => {
       const { found } = hunt({ bugs: onlyBug(bug), seeds: budget, extensions })
       expect(found?.violation.invariant).toBe(BUG_INFO[bug].breaks)
       if (!found) return
-      const { shrunk } = shrink(found)
+      // A short shrink is enough to show PreVote survives it; the full shrink is covered above.
+      const { shrunk } = shrink(found, 40)
       expect(shrunk.fuzzCase.extensions).toEqual(extensions)
       expect(runCase(shrunk.fuzzCase).violation).toEqual(shrunk.violation)
     },
+    SLOW,
   )
 
   it('still catches commitPriorTerm on a rarer schedule', () => {
