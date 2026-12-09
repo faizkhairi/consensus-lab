@@ -85,6 +85,7 @@ export function ClusterView({ ctl }: Props) {
   const violation = cluster.violation
   const violationNodes = new Set(violation?.nodes ?? [])
   const preVote = ctl.session.extensions?.preVote === true
+  const snapshots = ctl.session.extensions?.snapshots === true
 
   const clusterLabel = [
     `Cluster of ${count} servers.`,
@@ -425,6 +426,24 @@ export function ClusterView({ ctl }: Props) {
           />
           Append reply
         </li>
+        {snapshots && (
+          <>
+            <li className="flex items-center gap-1.5">
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: SNAPSHOT_COLOR }}
+              />
+              InstallSnapshot
+            </li>
+            <li className="flex items-center gap-1.5">
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: SNAPSHOT_REPLY_COLOR }}
+              />
+              Snapshot reply
+            </li>
+          </>
+        )}
       </ul>
     </section>
   )

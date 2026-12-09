@@ -100,10 +100,27 @@ test('CheckQuorum switches on from Controls and reaches the fuzzer', async ({ pa
   ).toBeVisible()
 })
 
-test('both extensions survive a share link', async ({ page }) => {
+test('Log compaction switches on from Controls and reaches the fuzzer', async ({ page }) => {
   await page.goto('./')
-  await page.getByRole('switch', { name: 'PreVote' }).click()
-  await page.getByRole('switch', { name: 'CheckQuorum' }).click()
+  const cluster = page.getByRole('region', { name: 'Cluster' })
+  const toggle = page.getByRole('switch', { name: 'Log compaction' })
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(cluster.getByText('InstallSnapshot')).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await expect(cluster.getByText('InstallSnapshot')).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Fuzzer' }).click()
+  await expect(
+    page.getByText('Hunts with the Raft extensions switched on in Controls: Log compaction.'),
+  ).toBeVisible()
+})
+
+const allSwitches = ['PreVote', 'CheckQuorum', 'Log compaction'] as const
+
+test('all three extensions survive a share link', async ({ page }) => {
+  await page.goto('./')
+  for (const name of allSwitches) await page.getByRole('switch', { name }).click()
   // Switching restarts the run: share the one that has a leader, not the half-built restart.
   await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
   await page.getByRole('button', { name: 'Share link' }).click()
@@ -111,14 +128,14 @@ test('both extensions survive a share link', async ({ page }) => {
   const link = page.url()
   await page.goto('about:blank')
   await page.goto(link)
-  await expect(page.getByRole('switch', { name: 'PreVote' })).toHaveAttribute('aria-checked', 'true')
-  await expect(page.getByRole('switch', { name: 'CheckQuorum' })).toHaveAttribute('aria-checked', 'true')
+  for (const name of allSwitches) {
+    await expect(page.getByRole('switch', { name })).toHaveAttribute('aria-checked', 'true')
+  }
 })
 
 test('the extension switches have no serious or critical accessibility violations', async ({ page }) => {
   await page.goto('./')
-  await page.getByRole('switch', { name: 'PreVote' }).click()
-  await page.getByRole('switch', { name: 'CheckQuorum' }).click()
+  for (const name of allSwitches) await page.getByRole('switch', { name }).click()
   // Audit the settled page, not the moment of the restart.
   await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
   const results = await new AxeBuilder({ page })
@@ -172,9 +189,14 @@ test('a pinned bug replay says it loads a textbook run, and only when an extensi
   await expect(note).toHaveCount(0)
 
   await page.getByRole('tab', { name: 'Controls' }).click()
-  const toggle = page.getByRole('switch', { name: 'PreVote' })
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  const toggles = [
+    page.getByRole('switch', { name: 'PreVote' }),
+    page.getByRole('switch', { name: 'Log compaction' }),
+  ]
+  for (const toggle of toggles) {
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  }
   await page.getByRole('button', { name: 'Inject a bug' }).click()
   await expect(note).toBeVisible()
   await expect(replay).toHaveCount(BUG_NAMES.length)
@@ -185,12 +207,12 @@ test('a pinned bug replay says it loads a textbook run, and only when an extensi
   // A live bug switch keeps the extensions, so the note must not claim the whole panel is textbook.
   await page.getByRole('switch', { name: 'Commit entries from earlier terms' }).click()
   await page.getByRole('tab', { name: 'Controls' }).click()
-  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  for (const toggle of toggles) await expect(toggle).toHaveAttribute('aria-checked', 'true')
 
   await page.getByRole('tab', { name: 'Bugs' }).click()
   await replay.first().click()
   await page.getByRole('tab', { name: 'Controls' }).click()
-  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  for (const toggle of toggles) await expect(toggle).toHaveAttribute('aria-checked', 'false')
   await page.getByRole('tab', { name: 'Bugs' }).click()
   await expect(replay.first()).toBeVisible()
   await expect(note).toHaveCount(0)
@@ -209,6 +231,19 @@ test('the tour says it switched extensions off only on the steps that do', async
   await tour.getByRole('button', { name: 'Next' }).click()
   await expect(tour.getByRole('heading', { name: 'Log replication' })).toBeVisible()
   await expect(tour).not.toContainText(note)
+})
+test('log compaction shades the compacted prefix of each server log', async ({ page }) => {
+  // An election and ten committed writes: past 30 s when every worker is busy.
+  test.slow()
+  await page.goto('./')
+  await page.getByRole('switch', { name: 'Log compaction' }).click()
+  await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText('Compacted into a snapshot')).toHaveCount(0)
+  // Past the interactive threshold of 8 committed entries every server compacts.
+  const write = page.getByRole('button', { name: 'Client write' })
+  for (let i = 0; i < 10; i++) await write.click()
+  await expect(page.getByText('Compacted into a snapshot')).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText(/^index 1, in S1's snapshot through index \d+$/)).toHaveCount(1)
 })
 
 test('clicking a server crashes it and labels it down', async ({ page }) => {

@@ -49,6 +49,7 @@ export const TRACE_COLOR: Record<string, string> = {
   write: 'text-slate-400',
   writeRejected: 'text-rose-300',
   commit: 'text-slate-400',
+  snapshot: 'text-lime-300',
   stepDown: 'text-slate-400',
   violation: 'text-red-400',
   bugs: 'text-fuchsia-300',
