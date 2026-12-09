@@ -545,7 +545,8 @@ export class RaftNode {
    */
   private maybeCompact(effects: Effect[]): void {
     const base = this.snapshot.lastIncludedIndex
-    if (this.commitIndex - base < (this.config.snapshotThreshold ?? 1)) return
+    // A threshold below 1 would compact an empty range on every commit, so it counts as 1.
+    if (this.commitIndex - base < Math.max(1, this.config.snapshotThreshold ?? 1)) return
     const upTo = this.commitIndex
     const compacted = this.entries.slice(0, upTo - base)
     this.snapshot = {

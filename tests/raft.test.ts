@@ -845,6 +845,23 @@ describe('RaftNode: log compaction and InstallSnapshot (paper section 7)', () =>
     expect(node.matchIndex[4]).toBe(0)
   })
 
+  it('treats a threshold of 0 as 1: it never emits a snapshot that covers nothing new', () => {
+    const node = makeNode(0, NO_BUGS, { ...SNAP, snapshotThreshold: 0 })
+    elect(node)
+    node.onClientRequest('w1')
+    const first = [...node.onMessage(1, ok(1, 2), 0), ...node.onMessage(2, ok(1, 2), 0)]
+    // Nothing was committed before this commit, so there is nothing to compact yet.
+    expect(first.some((x) => x.kind === 'snapshot')).toBe(false)
+    expect(node.snapshot).toBe(EMPTY_SNAPSHOT)
+    node.onClientRequest('w2')
+    const second = [...node.onMessage(1, ok(1, 3), 0), ...node.onMessage(2, ok(1, 3), 0)]
+    expect(second.filter((x) => x.kind === 'snapshot')).toHaveLength(1)
+    expect(node.snapshot.lastIncludedIndex).toBe(2)
+    // A commit that moves nothing never reaches compaction with an empty range.
+    const again = node.onMessage(3, ok(1, 3), 0)
+    expect(again.some((x) => x.kind === 'snapshot')).toBe(false)
+  })
+
   it('counts a snapshot reply as contact for CheckQuorum', () => {
     const { node } = compactedLeader({ ...SNAP, checkQuorum: true })
     node.heardFrom.clear()
