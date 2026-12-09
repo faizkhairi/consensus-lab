@@ -27,6 +27,7 @@ The default cluster runs Raft as the paper describes it. Optional extensions fro
 
 - **PreVote** (thesis section 9.6). A server whose election timer fires first asks the others whether it could win, and starts a real election only if a majority says yes. A server that was cut off and comes back can no longer force a healthy leader to step down by arriving with a higher term.
 - **CheckQuorum** (thesis section 6.2). A leader that has not heard from a majority within a window of one election timeout steps down, so it takes between one and two election timeouts to notice after a cut. Cut off in a minority, it stops accepting client writes it could never commit, instead of leading on until the partition heals.
+- **Log compaction** (Raft paper section 7, thesis chapter 5). Each server folds committed entries into a snapshot once enough pile up. A follower that needs entries the leader has already discarded receives the leader's snapshot through InstallSnapshot instead. The log view shades the compacted prefix of each server.
 
 ## How it works
 
@@ -94,7 +95,6 @@ The site deploys only after every check passes.
 Out of scope today, and possible next steps:
 
 - cluster membership changes (joint consensus);
-- log compaction and snapshots;
 - linearizable reads and client sessions.
 
 ## References
