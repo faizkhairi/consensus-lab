@@ -5,6 +5,8 @@ import type { SimController } from './controller'
 import { replaySession, TEXTBOOK_NOTE } from './tour'
 import { useSim } from './useSim'
 
+const NOTE_ID = 'textbook-replay-note'
+
 interface Props {
   readonly ctl: SimController
 }
@@ -12,6 +14,8 @@ interface Props {
 export function BugPanel({ ctl }: Props) {
   useSim(ctl)
   const bugs = ctl.cluster.bugs
+  // Replays load a textbook run, which drops the extensions: said once, and tied to each replay button.
+  const extensionsOn = ctl.session.extensions !== undefined
 
   const toggle = (name: (typeof BUG_NAMES)[number]) => {
     ctl.act({ type: 'bugs', bugs: { ...bugs, [name]: !bugs[name] } })
@@ -27,6 +31,11 @@ export function BugPanel({ ctl }: Props) {
 
   return (
     <div className="flex flex-col gap-4 text-sm">
+      {extensionsOn && (
+        <p id={NOTE_ID} className="text-xs text-amber-200">
+          {TEXTBOOK_NOTE}
+        </p>
+      )}
       {BUG_NAMES.map((name) => {
         const info = BUG_INFO[name]
         const checked = bugs[name]
@@ -58,11 +67,11 @@ export function BugPanel({ ctl }: Props) {
             <button
               type="button"
               onClick={() => replayPinned(name)}
+              aria-describedby={extensionsOn ? NOTE_ID : undefined}
               className="mt-2 rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-100 hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               Replay a pinned counterexample
             </button>
-            {ctl.session.extensions && <p className="mt-1 text-xs text-amber-200">{TEXTBOOK_NOTE}</p>}
           </div>
         )
       })}

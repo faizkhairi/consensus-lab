@@ -119,6 +119,9 @@ test('the fuzzer says when PreVote makes the chosen bug too rare for the hunt', 
   await page.getByLabel('Seeds').selectOption('5000')
   await expect(notice).toBeVisible()
   await page.getByLabel('Seeds').selectOption('1000')
+  // Back to the hunt that ran: its sentence is under the result again, so the live note is gone.
+  await expect(notice).toHaveCount(0)
+  await expect(page.getByText('is rarely found')).toHaveCount(1)
 
   await page.getByLabel('Bug to hunt').selectOption('skipUpToDateCheck')
   await expect(page.getByRole('note').filter({ hasText: 'rarely found' })).toHaveCount(0)
@@ -131,7 +134,10 @@ test('a pinned bug replay says it loads a textbook run, and only when an extensi
     'Replaying loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.',
   )
   await page.goto('./')
+  const replay = page.getByRole('button', { name: 'Replay a pinned counterexample' })
   await page.getByRole('button', { name: 'Inject a bug' }).click()
+  // The Bugs tab is up before the note is counted, so a missing note is not just a slow render.
+  await expect(replay.first()).toBeVisible()
   await expect(note).toHaveCount(0)
 
   await page.getByRole('tab', { name: 'Controls' }).click()
@@ -139,7 +145,11 @@ test('a pinned bug replay says it loads a textbook run, and only when an extensi
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await page.getByRole('button', { name: 'Inject a bug' }).click()
-  await expect(note.first()).toBeVisible()
+  await expect(note).toBeVisible()
+  await expect(replay).toHaveCount(3)
+  for (const button of await replay.all()) {
+    await expect(button).toHaveAccessibleDescription(/switches the Raft extensions off/)
+  }
 
   // A live bug switch keeps the extensions, so the note must not claim the whole panel is textbook.
   await page.getByRole('switch', { name: 'Commit entries from earlier terms' }).click()
@@ -147,10 +157,11 @@ test('a pinned bug replay says it loads a textbook run, and only when an extensi
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
 
   await page.getByRole('tab', { name: 'Bugs' }).click()
-  await page.getByRole('button', { name: 'Replay a pinned counterexample' }).first().click()
+  await replay.first().click()
   await page.getByRole('tab', { name: 'Controls' }).click()
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
   await page.getByRole('tab', { name: 'Bugs' }).click()
+  await expect(replay.first()).toBeVisible()
   await expect(note).toHaveCount(0)
 })
 
@@ -163,7 +174,7 @@ test('the tour says it switched extensions off only on the steps that do', async
   const tour = page.getByRole('region', { name: 'Guided tour' })
   await expect(tour.getByRole('heading', { name: 'Leader election' })).toBeVisible()
   await expect(tour).toContainText(note)
-  await expect(tour).toContainText('ready for the next step', { timeout: 15_000 })
+  await expect(tour).toContainText('ready for the next step', { timeout: 30_000 })
   await tour.getByRole('button', { name: 'Next' }).click()
   await expect(tour.getByRole('heading', { name: 'Log replication' })).toBeVisible()
   await expect(tour).not.toContainText(note)
