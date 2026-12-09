@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { Counterexample, ShrinkResult } from '../sim/fuzz'
 import { INVARIANT_INFO } from '../sim/invariants'
 import { describeAction } from '../sim/nemesis'
-import { BUG_INFO, onlyBug } from '../sim/scenarios'
-import { BUG_NAMES, type BugFlags, type BugName, NO_BUGS } from '../sim/types'
+import { BUG_INFO, EXTENSION_INFO, onlyBug } from '../sim/scenarios'
+import { BUG_NAMES, type BugFlags, type BugName, EXTENSION_NAMES, NO_BUGS } from '../sim/types'
 import type { FuzzRequest, FuzzResponse } from '../worker/protocol'
 import type { SimController } from './controller'
 import { replaySession } from './tour'
+import { useSim } from './useSim'
 
 const SEED_OPTIONS = [1000, 5000, 20000]
 
@@ -28,6 +29,11 @@ interface ProgressState {
 }
 
 export function FuzzPanel({ ctl, onReplay }: Props) {
+  useSim(ctl)
+  const extensions = ctl.session.extensions
+  const extensionList = EXTENSION_NAMES.filter((name) => extensions?.[name])
+    .map((name) => EXTENSION_INFO[name].title)
+    .join(', ')
   const workerRef = useRef<Worker | null>(null)
   const [choice, setChoice] = useState<BugChoice>('commitPriorTerm')
   const [seedCount, setSeedCount] = useState(5000)
@@ -100,6 +106,7 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
       bugs: bugsFor(choice),
       seeds: seedCount,
       startSeed: 1,
+      extensions,
     }
     getWorker().postMessage(request)
   }
@@ -166,6 +173,12 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
           {running ? 'Stop' : 'Hunt'}
         </button>
       </div>
+
+      <p className="text-xs text-slate-400">
+        {extensionList
+          ? `Hunts with the Raft extensions switched on in Controls: ${extensionList}.`
+          : 'Hunts textbook Raft. Switch on Raft extensions in Controls to hunt with them.'}
+      </p>
 
       <div>
         <div

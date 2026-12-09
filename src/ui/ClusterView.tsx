@@ -31,7 +31,7 @@ const serverName = (id: NodeId) => `S${id + 1}`
 
 function roleLabel(node: RaftNode): string {
   if (!node.alive) return 'DOWN'
-  return node.role.toUpperCase()
+  return node.role === 'precandidate' ? 'PRE-CANDIDATE' : node.role.toUpperCase()
 }
 
 function nodePos(id: NodeId, count: number): { x: number; y: number } {
@@ -78,6 +78,7 @@ export function ClusterView({ ctl }: Props) {
   const leader = cluster.leader
   const violation = cluster.violation
   const violationNodes = new Set(violation?.nodes ?? [])
+  const preVote = ctl.session.extensions?.preVote === true
 
   const clusterLabel = [
     `Cluster of ${count} servers.`,
@@ -254,6 +255,17 @@ export function ClusterView({ ctl }: Props) {
                   className="motion-safe:animate-pulse"
                 />
               )}
+              {node.alive && node.role === 'precandidate' && (
+                <circle
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={NODE_R + 5}
+                  fill="none"
+                  stroke={ROLE_COLOR.precandidate}
+                  strokeWidth={2}
+                  strokeDasharray="5 4"
+                />
+              )}
               {node.alive && node.role === 'candidate' && (
                 <circle
                   cx={pos.x}
@@ -345,6 +357,15 @@ export function ClusterView({ ctl }: Props) {
           />
           Leader
         </li>
+        {preVote && (
+          <li className="flex items-center gap-1.5">
+            <span
+              className="inline-block h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: ROLE_COLOR.precandidate }}
+            />
+            Pre-candidate
+          </li>
+        )}
         <li className="flex items-center gap-1.5">
           <span
             className="inline-block h-2 w-2 rounded-full"
@@ -366,6 +387,24 @@ export function ClusterView({ ctl }: Props) {
           />
           Vote denied
         </li>
+        {preVote && (
+          <>
+            <li className="flex items-center gap-1.5">
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: PRE_VOTE_COLOR }}
+              />
+              PreVote
+            </li>
+            <li className="flex items-center gap-1.5">
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: PRE_VOTE_REPLY_COLOR }}
+              />
+              Pre-vote granted
+            </li>
+          </>
+        )}
         <li className="flex items-center gap-1.5">
           <span
             className="inline-block h-2 w-2 rounded-full"

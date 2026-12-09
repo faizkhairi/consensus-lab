@@ -1,11 +1,26 @@
 import type { FuzzCase } from './fuzz'
-import { type BugFlags, type BugName, type InvariantId, NO_BUGS } from './types'
+import { type BugFlags, type BugName, type ExtensionName, type InvariantId, NO_BUGS } from './types'
 
 export interface BugInfo {
   readonly title: string
   readonly summary: string
   /** The invariant the fuzzer reports when it catches this bug. */
   readonly breaks: InvariantId
+}
+
+export interface ExtensionInfo {
+  readonly title: string
+  readonly summary: string
+}
+
+/** The optional Raft extensions, each with the thesis section it comes from. */
+export const EXTENSION_INFO: Record<ExtensionName, ExtensionInfo> = {
+  preVote: {
+    title: 'PreVote',
+    summary:
+      'A server that times out first asks whether it could win before it bumps its term, so a server ' +
+      'rejoining after a partition cannot depose a healthy leader (thesis section 9.6).',
+  },
 }
 
 export const BUG_INFO: Record<BugName, BugInfo> = {

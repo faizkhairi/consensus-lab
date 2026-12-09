@@ -1,6 +1,13 @@
 import { type KeyboardEvent, useState } from 'react'
+import { EXTENSION_INFO } from '../sim/scenarios'
 import { encodeRun, MAX_SHARED_TIME } from '../sim/session'
-import type { NodeId } from '../sim/types'
+import {
+  activeExtensions,
+  EXTENSION_NAMES,
+  type ExtensionName,
+  NO_EXTENSIONS,
+  type NodeId,
+} from '../sim/types'
 import type { SimController } from './controller'
 import { PauseIcon, PlayIcon, StepBackIcon, StepIcon } from './icons'
 import { interactiveSession } from './tour'
@@ -54,14 +61,14 @@ export function Controls({ ctl }: Props) {
   const loadSeed = () => {
     const seed = Number(seedInput)
     if (!Number.isFinite(seed) || seed < 0) return
-    ctl.load(interactiveSession(Math.floor(seed)))
+    ctl.load(interactiveSession(Math.floor(seed), ctl.session.extensions))
     ctl.play()
   }
 
   const newSeed = () => {
     const seed = randomSeed()
     setSeedInput(String(seed))
-    ctl.load(interactiveSession(seed))
+    ctl.load(interactiveSession(seed, ctl.session.extensions))
     ctl.play()
   }
 
@@ -81,6 +88,18 @@ export function Controls({ ctl }: Props) {
     } catch {
       setStatus('Could not copy the link')
     }
+  }
+
+  const extensions = ctl.session.extensions ?? NO_EXTENSIONS
+
+  // An extension changes how servers behave from the first event, so switching
+  // one restarts the current seed and fault schedule from t = 0.
+  const toggleExtension = (name: ExtensionName) => {
+    const wasPlaying = ctl.playing
+    const { extensions: _previous, ...session } = ctl.session
+    const active = activeExtensions({ ...extensions, [name]: !extensions[name] })
+    ctl.load(active ? { ...session, recorded: [], extensions: active } : { ...session, recorded: [] })
+    if (wasPlaying) ctl.play()
   }
 
   const onSeedKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -184,6 +203,41 @@ export function Controls({ ctl }: Props) {
             {status}
           </span>
         </div>
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-2">
+        <legend className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+          Raft extensions
+        </legend>
+        {EXTENSION_NAMES.map((name) => {
+          const info = EXTENSION_INFO[name]
+          const checked = extensions[name]
+          return (
+            <div key={name} className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-semibold text-slate-100">{info.title}</h3>
+                <p className="mt-1 text-xs text-slate-400">{info.summary}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checked}
+                aria-label={info.title}
+                onClick={() => toggleExtension(name)}
+                className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                  checked ? 'border-emerald-400 bg-emerald-500/40' : 'border-slate-600 bg-slate-800'
+                }`}
+              >
+                <span
+                  className={`absolute left-0 top-0.5 h-4 w-4 rounded-full bg-slate-100 transition-transform ${
+                    checked ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          )
+        })}
+        <p className="text-xs text-slate-400">Switching one restarts this seed from t = 0.</p>
       </fieldset>
 
       <fieldset className="flex flex-col gap-2">

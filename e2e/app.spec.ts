@@ -59,6 +59,37 @@ test('a shared link replays the exact run, including its violation', async ({ pa
   )
 })
 
+test('PreVote switches on from Controls, reaches the fuzzer and survives a share link', async ({ page }) => {
+  await page.goto('./')
+  const cluster = page.getByRole('region', { name: 'Cluster' })
+  const toggle = page.getByRole('switch', { name: 'PreVote' })
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(cluster.getByText('Pre-vote granted')).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await expect(cluster.getByText('Pre-vote granted')).toBeVisible()
+  await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
+
+  await page.getByRole('tab', { name: 'Fuzzer' }).click()
+  await expect(
+    page.getByText('Hunts with the Raft extensions switched on in Controls: PreVote.'),
+  ).toBeVisible()
+  await page.getByRole('tab', { name: 'Controls' }).click()
+
+  await page.getByRole('button', { name: 'Share link' }).click()
+  await expect(page).toHaveURL(/#run=/)
+  const link = page.url()
+  await page.goto('about:blank')
+  await page.goto(link)
+  await expect(page.getByRole('switch', { name: 'PreVote' })).toHaveAttribute('aria-checked', 'true')
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(
+    results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id),
+  ).toEqual([])
+})
+
 test('clicking a server crashes it and labels it down', async ({ page }) => {
   await page.goto('./')
   const cluster = page.getByRole('region', { name: 'Cluster' })
