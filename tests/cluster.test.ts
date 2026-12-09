@@ -440,6 +440,27 @@ describe('Cluster: a follower too far behind catches up from the leader snapshot
     expect(cluster.violation?.invariant).toBe('logMatching')
   })
 
+  it('checks a persisted snapshot at restart, before the node does anything with it', () => {
+    const cluster = new Cluster(interactiveConfig(3, NO_BUGS, snapshots))
+    cluster.runUntil(1000)
+    const leader = cluster.leader as RaftNode
+    for (let i = 0; i < 12; i++) {
+      cluster.act({ type: 'write' })
+      cluster.runUntil(cluster.now + 40)
+    }
+    const victim = cluster.nodes.find((n) => n.id !== leader.id) as RaftNode
+    expect(victim.snapshot.lastIncludedIndex).toBeGreaterThan(0)
+    cluster.act({ type: 'crash', node: victim.id })
+    expect(cluster.violation).toBeNull()
+    victim.snapshot = { ...victim.snapshot, digest: victim.snapshot.digest ^ 1 }
+    const eventsBefore = cluster.eventCount
+    cluster.act({ type: 'restart', node: victim.id })
+    // No event ran after the restart, so this came from the restart itself.
+    expect(cluster.eventCount).toBe(eventsBefore)
+    expect(cluster.violation).toMatchObject({ invariant: 'stateMachineSafety', nodes: [victim.id] })
+    expect(cluster.violation?.message).toContain('does not match the entries committed there')
+  })
+
   it('is off by default: the follower catches up entry by entry and nothing is compacted', () => {
     const { cluster, leader, follower } = lagging(NO_EXTENSIONS)
     expect(cluster.trace.some((t) => t.kind === 'snapshot')).toBe(false)

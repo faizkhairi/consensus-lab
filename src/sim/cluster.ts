@@ -392,6 +392,8 @@ export class Cluster {
         if (!node || node.alive) return
         this.log('restart', `${name(node.id)} restarted`, node)
         this.applyEffects(node, node.restart(this.now))
+        // The snapshot was persisted before the crash and is trusted from here on, so check it now.
+        this.noteViolations(this.oracle.onSnapshot(node, this.now, this.eventCount))
         break
       }
       case 'partition':
