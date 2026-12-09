@@ -6,6 +6,8 @@ import type {
   LogEntry,
   Message,
   NodeId,
+  PreVote,
+  PreVoteReply,
   RaftConfig,
   RequestVote,
   RequestVoteReply,
@@ -22,6 +24,7 @@ export type Effect =
   | { readonly kind: 'electionTimer'; readonly at: number | null }
   | { readonly kind: 'heartbeatTimer'; readonly at: number | null }
   | { readonly kind: 'becameCandidate' }
+  | { readonly kind: 'becamePreCandidate' }
   /** `logLength` is the log length at the moment of winning, before the term-start no-op. */
   | { readonly kind: 'becameLeader'; readonly logLength: number }
   | { readonly kind: 'steppedDown'; readonly from: Role }
@@ -48,6 +51,13 @@ export class RaftNode {
   leaderId: NodeId | null = null
   commitIndex = 0
   readonly votes = new Set<NodeId>()
+  /** PreVote: peers that granted a pre-vote in the current round (self included). */
+  readonly preVotes = new Set<NodeId>()
+  /**
+   * PreVote: virtual time this node last heard from a leader of its current term.
+   * -Infinity means never, so a fresh or restarted node can grant pre-votes at once.
+   */
+  lastLeaderContact = Number.NEGATIVE_INFINITY
   readonly nextIndex: number[]
   readonly matchIndex: number[]
 
@@ -89,6 +99,8 @@ export class RaftNode {
     this.role = 'follower'
     this.leaderId = null
     this.votes.clear()
+    this.preVotes.clear()
+    this.lastLeaderContact = Number.NEGATIVE_INFINITY
   }
 
   restart(now: number): Effect[] {
@@ -105,6 +117,37 @@ export class RaftNode {
   onElectionTimeout(now: number): Effect[] {
     if (!this.alive || this.role === 'leader') return []
     const effects: Effect[] = []
+    if (this.config.preVote) this.startPreVote(now, effects)
+    else this.startElection(now, effects)
+    return effects
+  }
+
+  /**
+   * PreVote round (thesis 9.6): ask whether a majority would vote for us in the
+   * next term, without touching currentTerm or votedFor. Only a majority of
+   * grants leads to a real election, so a node that cannot win (cut off, or
+   * with a stale log) never bumps its term and never disrupts a working leader.
+   */
+  private startPreVote(now: number, effects: Effect[]): void {
+    this.role = 'precandidate'
+    this.leaderId = null
+    this.votes.clear()
+    this.preVotes.clear()
+    this.preVotes.add(this.id)
+    effects.push({ kind: 'becamePreCandidate' }, this.resetElectionTimer(now))
+    const request: PreVote = {
+      type: 'PreVote',
+      term: this.currentTerm + 1,
+      candidateId: this.id,
+      lastLogIndex: this.lastLogIndex,
+      lastLogTerm: this.lastLogTerm,
+    }
+    for (const peer of this.peers) effects.push({ kind: 'send', to: peer, msg: request })
+    if (this.hasMajority(this.preVotes.size)) this.startElection(now, effects)
+  }
+
+  private startElection(now: number, effects: Effect[]): void {
+    this.preVotes.clear()
     this.currentTerm += 1
     this.role = 'candidate'
     this.votedFor = this.id
@@ -121,7 +164,6 @@ export class RaftNode {
     }
     for (const peer of this.peers) effects.push({ kind: 'send', to: peer, msg: request })
     if (this.hasMajority(this.votes.size)) this.becomeLeader(now, effects)
-    return effects
   }
 
   onHeartbeatTimeout(now: number): Effect[] {
@@ -146,7 +188,8 @@ export class RaftNode {
     if (!this.alive) return []
     const effects: Effect[] = []
     // Rules for all servers: a higher term always wins and demotes us to follower.
-    if (msg.term > this.currentTerm) this.becomeFollower(msg.term, now, effects)
+    // A PreVote's term is only prospective, so it must not demote anyone (thesis 9.6).
+    if (msg.type !== 'PreVote' && msg.term > this.currentTerm) this.becomeFollower(msg.term, now, effects)
     switch (msg.type) {
       case 'RequestVote':
         this.handleRequestVote(msg, now, effects)
@@ -160,8 +203,48 @@ export class RaftNode {
       case 'AppendEntriesReply':
         this.handleAppendEntriesReply(from, msg, effects)
         break
+      case 'PreVote':
+        this.handlePreVote(msg, now, effects)
+        break
+      case 'PreVoteReply':
+        this.handlePreVoteReply(from, msg, now, effects)
+        break
     }
     return effects
+  }
+
+  /**
+   * Grant a pre-vote only if a real vote in that term could be granted on log
+   * grounds AND this node has not heard from a leader within the minimum
+   * election timeout (thesis 4.2.3 and 9.6). Without the second condition a
+   * rejoining node with an equally long log would still win a pre-vote and
+   * disrupt the cluster. A leader never grants one: it is the leader. Nothing
+   * here changes the voter's term, vote or election timer.
+   */
+  private handlePreVote(msg: PreVote, now: number, effects: Effect[]): void {
+    const upToDate =
+      msg.lastLogTerm > this.lastLogTerm ||
+      (msg.lastLogTerm === this.lastLogTerm && msg.lastLogIndex >= this.lastLogIndex)
+    const leaderRecentlySeen = now - this.lastLeaderContact < this.config.electionTimeoutMin
+    const granted =
+      msg.term > this.currentTerm &&
+      this.role !== 'leader' &&
+      !leaderRecentlySeen &&
+      (upToDate || this.bugs.skipUpToDateCheck)
+    const reply: PreVoteReply = {
+      type: 'PreVoteReply',
+      term: this.currentTerm,
+      prospectiveTerm: msg.term,
+      granted,
+    }
+    effects.push({ kind: 'send', to: msg.candidateId, msg: reply })
+  }
+
+  private handlePreVoteReply(from: NodeId, msg: PreVoteReply, now: number, effects: Effect[]): void {
+    // A reply from an earlier round, or one that arrives after we moved on, is ignored.
+    if (this.role !== 'precandidate' || msg.prospectiveTerm !== this.currentTerm + 1 || !msg.granted) return
+    this.preVotes.add(from)
+    if (this.hasMajority(this.preVotes.size)) this.startElection(now, effects)
   }
 
   private handleRequestVote(msg: RequestVote, now: number, effects: Effect[]): void {
@@ -196,6 +279,7 @@ export class RaftNode {
     // when election safety is already broken by a bug, a rival leader) yield.
     if (this.role !== 'follower') this.becomeFollower(msg.term, now, effects)
     this.leaderId = msg.leaderId
+    this.lastLeaderContact = now
     effects.push(this.resetElectionTimer(now))
 
     // Consistency check (5.3), with a conflict hint so the leader can skip back a whole term.
@@ -259,6 +343,7 @@ export class RaftNode {
     if (previous === 'follower') return
     this.role = 'follower'
     this.votes.clear()
+    this.preVotes.clear()
     effects.push({ kind: 'steppedDown', from: previous })
     if (previous === 'leader') {
       effects.push({ kind: 'heartbeatTimer', at: null }, this.resetElectionTimer(now))

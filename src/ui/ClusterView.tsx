@@ -8,6 +8,8 @@ import {
   EDGE_COLOR,
   ELECTION_RING_COLOR,
   PARTITION_CUT_COLOR,
+  PRE_VOTE_COLOR,
+  PRE_VOTE_REPLY_COLOR,
   ROLE_COLOR,
   ROLE_COLOR_CRASHED,
   VIOLATION_RING_COLOR,
@@ -56,6 +58,10 @@ function messageStyle(msg: Message): MessageStyle {
       return { color: APPEND_ENTRIES_COLOR, radius: msg.entries.length > 0 ? 6 : 3.5 }
     case 'AppendEntriesReply':
       return { color: APPEND_REPLY_COLOR, radius: 3 }
+    case 'PreVote':
+      return { color: PRE_VOTE_COLOR, radius: 4 }
+    case 'PreVoteReply':
+      return { color: msg.granted ? PRE_VOTE_REPLY_COLOR : VOTE_DENIED_COLOR, radius: 3 }
   }
 }
 

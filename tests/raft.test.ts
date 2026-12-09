@@ -9,6 +9,8 @@ import {
   type LogEntry,
   type Message,
   NO_BUGS,
+  type PreVote,
+  type PreVoteReply,
   type RaftConfig,
   type RequestVote,
   type RequestVoteReply,
@@ -21,8 +23,8 @@ const CONFIG: RaftConfig = {
   maxEntriesPerAppend: 4,
 }
 
-function makeNode(id = 0, bugs: BugFlags = NO_BUGS): RaftNode {
-  return new RaftNode(id, 5, CONFIG, bugs, new Rng(id + 1))
+function makeNode(id = 0, bugs: BugFlags = NO_BUGS, config: RaftConfig = CONFIG): RaftNode {
+  return new RaftNode(id, 5, config, bugs, new Rng(id + 1))
 }
 
 function only<T extends Message['type']>(
@@ -404,5 +406,146 @@ describe('RaftNode: replication and commit on the leader', () => {
 
     const buggy = setup(onlyBug('commitPriorTerm'))
     expect(buggy.commitIndex).toBe(1)
+  })
+})
+
+describe('RaftNode: PreVote (thesis 9.6)', () => {
+  const PRE_VOTE: RaftConfig = { ...CONFIG, preVote: true }
+  const preNode = (id = 0, bugs: BugFlags = NO_BUGS) => makeNode(id, bugs, PRE_VOTE)
+  const preVote = (term: number, candidateId: number, lastLogIndex = 0, lastLogTerm = 0): PreVote => ({
+    type: 'PreVote',
+    term,
+    candidateId,
+    lastLogIndex,
+    lastLogTerm,
+  })
+  const preGrant = (term: number, prospectiveTerm: number, granted = true): PreVoteReply => ({
+    type: 'PreVoteReply',
+    term,
+    prospectiveTerm,
+    granted,
+  })
+  const preGranted = (effects: readonly Effect[]) => only(effects, 'PreVoteReply')[0]?.granted
+
+  it('on timeout polls for the next term without bumping its own term or vote', () => {
+    const node = preNode()
+    node.currentTerm = 3
+    node.votedFor = 2
+    const effects = node.onElectionTimeout(100)
+    expect(node.role).toBe('precandidate')
+    expect(node.currentTerm).toBe(3)
+    expect(node.votedFor).toBe(2)
+    expect(only(effects, 'RequestVote')).toHaveLength(0)
+    const polls = only(effects, 'PreVote')
+    expect(polls).toHaveLength(4)
+    expect(polls[0]).toEqual(preVote(4, 0))
+    expect(effects).toContainEqual({ kind: 'becamePreCandidate' })
+  })
+
+  it('starts a real election once a majority grants, counting each peer once', () => {
+    const node = preNode()
+    node.onElectionTimeout(0)
+    node.onMessage(1, preGrant(0, 1), 5)
+    node.onMessage(1, preGrant(0, 1), 6) // duplicate
+    expect(node.role).toBe('precandidate')
+    const effects = node.onMessage(2, preGrant(0, 1), 7)
+    expect(node.role).toBe('candidate')
+    expect(node.currentTerm).toBe(1)
+    expect(node.votedFor).toBe(0)
+    expect(only(effects, 'RequestVote')).toHaveLength(4)
+    expect(effects).toContainEqual({ kind: 'becameCandidate' })
+    // A timeout while a candidate polls again rather than bumping the term blindly.
+    node.onElectionTimeout(400)
+    expect(node.role).toBe('precandidate')
+    expect(node.currentTerm).toBe(1)
+  })
+
+  it('never changes the voter term, vote or election timer', () => {
+    const voter = preNode(4)
+    voter.currentTerm = 2
+    const before = voter.electionDeadline
+    const effects = voter.onMessage(0, preVote(9, 0), 500)
+    expect(preGranted(effects)).toBe(true)
+    expect(only(effects, 'PreVoteReply')[0]).toEqual(preGrant(2, 9))
+    expect(voter.currentTerm).toBe(2)
+    expect(voter.votedFor).toBeNull()
+    expect(voter.role).toBe('follower')
+    expect(voter.electionDeadline).toBe(before)
+    expect(effects.some((e) => e.kind === 'electionTimer')).toBe(false)
+  })
+
+  it('denies while a leader was heard from within the minimum election timeout', () => {
+    const voter = preNode(4)
+    voter.onMessage(1, append(1, 0, 0, []), 100) // heartbeat from leader S2 at t = 100
+    expect(preGranted(voter.onMessage(0, preVote(2, 0), 200))).toBe(false) // 100 ms later
+    expect(preGranted(voter.onMessage(0, preVote(2, 0), 249))).toBe(false)
+    expect(preGranted(voter.onMessage(0, preVote(2, 0), 250))).toBe(true) // 150 ms: lease over
+  })
+
+  it('a leader always denies, however long since it heard from anyone', () => {
+    const leader = preNode(0)
+    leader.config = CONFIG
+    elect(leader)
+    leader.config = PRE_VOTE
+    expect(leader.role).toBe('leader')
+    expect(preGranted(leader.onMessage(3, preVote(2, 3), 10_000))).toBe(false)
+    expect(leader.role).toBe('leader')
+    expect(leader.currentTerm).toBe(1)
+  })
+
+  it('denies a stale log and a prospective term that is not ahead', () => {
+    const voter = preNode(4)
+    voter.log = [{ term: 2, cmd: 'a' }]
+    voter.currentTerm = 2
+    expect(preGranted(voter.onMessage(0, preVote(3, 0, 5, 1), 0))).toBe(false) // older last term
+    expect(preGranted(voter.onMessage(0, preVote(2, 0, 1, 2), 0))).toBe(false) // term not ahead
+    expect(preGranted(voter.onMessage(0, preVote(3, 0, 1, 2), 0))).toBe(true)
+    const buggy = preNode(4, onlyBug('skipUpToDateCheck'))
+    buggy.log = [{ term: 2, cmd: 'a' }]
+    expect(preGranted(buggy.onMessage(0, preVote(3, 0, 0, 0), 0))).toBe(true)
+  })
+
+  it('ignores replies from an earlier round or after it has moved on', () => {
+    const node = preNode()
+    node.onElectionTimeout(0) // polls for term 1
+    node.onMessage(1, preGrant(0, 1), 1)
+    node.onMessage(2, preGrant(0, 3), 2) // answers a different prospective term
+    node.onMessage(3, preGrant(0, 1, false), 3) // a denial
+    expect(node.role).toBe('precandidate')
+    expect(node.preVotes.size).toBe(2)
+
+    const moved = preNode()
+    moved.onElectionTimeout(0)
+    moved.onMessage(1, append(0, 0, 0, []), 1) // a leader of term 0 appears: back to follower
+    expect(moved.role).toBe('follower')
+    expect(moved.onMessage(1, preGrant(0, 1), 2)).toEqual([])
+    expect(moved.onMessage(2, preGrant(0, 1), 3)).toEqual([])
+    expect(moved.role).toBe('follower')
+  })
+
+  it('learns a higher term from a reply and steps down to follower', () => {
+    const node = preNode()
+    node.onElectionTimeout(0)
+    const effects = node.onMessage(1, preGrant(6, 7, false), 5)
+    expect(node.role).toBe('follower')
+    expect(node.currentTerm).toBe(6)
+    expect(effects).toContainEqual({ kind: 'steppedDown', from: 'precandidate' })
+  })
+
+  it('forgets leader contact on a crash, so a restarted node can grant at once', () => {
+    const voter = preNode(4)
+    voter.onMessage(1, append(1, 0, 0, []), 100)
+    expect(preGranted(voter.onMessage(0, preVote(2, 0), 120))).toBe(false)
+    voter.crash()
+    voter.restart(130)
+    expect(preGranted(voter.onMessage(0, preVote(2, 0), 131))).toBe(true)
+    // A crash mid-round abandons it.
+    const node = preNode()
+    node.onElectionTimeout(0)
+    node.onMessage(1, preGrant(0, 1), 1)
+    node.crash()
+    node.restart(10)
+    expect(node.role).toBe('follower')
+    expect(node.preVotes.size).toBe(0)
   })
 })
