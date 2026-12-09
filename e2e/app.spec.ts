@@ -96,6 +96,26 @@ test('PreVote switches on from Controls, reaches the fuzzer and survives a share
   ).toEqual([])
 })
 
+test('the fuzzer says when PreVote makes the chosen bug too rare for the hunt', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('switch', { name: 'PreVote' }).click()
+  await page.getByRole('tab', { name: 'Fuzzer' }).click()
+  const notice = page.getByRole('note').filter({ hasText: 'rarely found' })
+  await expect(notice).toContainText('its first hit is at seed 9,303')
+  await expect(notice).toContainText('Hunt 20,000 seeds to reach it')
+
+  await page.getByLabel('Seeds').selectOption('20000')
+  await expect(notice).toHaveCount(0)
+  await page.getByLabel('Seeds').selectOption('1000')
+  await expect(notice).toBeVisible()
+  await page.getByRole('button', { name: 'Hunt' }).click()
+  await expect(page.getByText('No violation in 1000 seeds.')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText('This does not show the bug is absent.')).toBeVisible()
+
+  await page.getByLabel('Bug to hunt').selectOption('skipUpToDateCheck')
+  await expect(page.getByRole('note').filter({ hasText: 'rarely found' })).toHaveCount(0)
+})
+
 test('clicking a server crashes it and labels it down', async ({ page }) => {
   await page.goto('./')
   const cluster = page.getByRole('region', { name: 'Cluster' })

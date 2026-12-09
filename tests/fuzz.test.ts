@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_FUZZ_DURATION, hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
-import { BUG_INFO, onlyBug, PINNED } from '../src/sim/scenarios'
-import { BUG_NAMES, NO_BUGS, NO_EXTENSIONS } from '../src/sim/types'
+import { BUG_INFO, huntOutlook, onlyBug, PINNED, REACH } from '../src/sim/scenarios'
+import { BUG_NAMES, type BugName, NO_BUGS, NO_EXTENSIONS } from '../src/sim/types'
 import { EXTENSION_SETS } from './helpers'
 
 // Hunts take about a second each, and five or more under coverage instrumentation
@@ -121,5 +121,35 @@ describe('fuzz: with PreVote', () => {
     const fuzzCase = makeCase(9303, onlyBug('commitPriorTerm'), DEFAULT_FUZZ_DURATION, extensions)
     expect(runCase(fuzzCase).violation?.invariant).toBe('leaderCompleteness')
     expect(runCase({ ...fuzzCase, bugs: NO_BUGS }).violation).toBeNull()
+  })
+})
+
+describe('fuzz: what each hunt can be expected to reach', () => {
+  const preVote = EXTENSION_SETS.PreVote
+
+  it('warns that a 5,000 seed commitPriorTerm hunt with PreVote is too shallow, and not a deeper one', () => {
+    expect(huntOutlook(preVote, 'commitPriorTerm', 5000)).toEqual({ kind: 'tooShallow', firstHit: 9303 })
+    expect(huntOutlook(preVote, 'commitPriorTerm', 9302)).toEqual({ kind: 'tooShallow', firstHit: 9303 })
+    expect(huntOutlook(preVote, 'commitPriorTerm', 9303)).toEqual({ kind: 'fine' })
+    expect(huntOutlook(preVote, 'commitPriorTerm', 20000)).toEqual({ kind: 'fine' })
+  })
+
+  it('has nothing to say about bugs PreVote leaves reachable, textbook Raft or an unmeasured set', () => {
+    expect(huntOutlook(preVote, 'forgetVoteOnRestart', 1000)).toEqual({ kind: 'fine' })
+    expect(huntOutlook(preVote, 'skipUpToDateCheck', 1000)).toEqual({ kind: 'fine' })
+    expect(huntOutlook(undefined, 'commitPriorTerm', 1000)).toEqual({ kind: 'fine' })
+    expect(huntOutlook(NO_EXTENSIONS, 'commitPriorTerm', 1000)).toEqual({ kind: 'fine' })
+  })
+
+  it('has every recorded first hit really find its bug at that seed, and nothing from the same bug earlier in its own row', () => {
+    for (const row of REACH) {
+      const extensions = Object.fromEntries(row.extensions.map((n) => [n, true]))
+      const flags = { ...NO_EXTENSIONS, ...extensions }
+      for (const [bug, seed] of Object.entries(row.firstHit) as [BugName, number][]) {
+        const fuzzCase = makeCase(seed, onlyBug(bug), DEFAULT_FUZZ_DURATION, flags)
+        expect(runCase(fuzzCase).violation?.invariant).toBe(BUG_INFO[bug].breaks)
+        expect(row.within).not.toContain(bug)
+      }
+    }
   })
 })

@@ -2,7 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import type { Counterexample, ShrinkResult } from '../sim/fuzz'
 import { INVARIANT_INFO } from '../sim/invariants'
 import { describeAction } from '../sim/nemesis'
-import { BUG_INFO, EXTENSION_INFO, onlyBug } from '../sim/scenarios'
+import {
+  BUG_INFO,
+  DEEP_SEEDS,
+  EXTENSION_INFO,
+  type HuntOutlook,
+  huntOutlook,
+  onlyBug,
+} from '../sim/scenarios'
 import { BUG_NAMES, type BugFlags, type BugName, EXTENSION_NAMES, NO_BUGS } from '../sim/types'
 import type { FuzzRequest, FuzzResponse } from '../worker/protocol'
 import type { SimController } from './controller'
@@ -20,6 +27,31 @@ type BugChoice = BugName | 'none'
 
 function bugsFor(choice: BugChoice): BugFlags {
   return choice === 'none' ? NO_BUGS : onlyBug(choice)
+}
+
+/** Plain words for a hunt that is unlikely to find a bug that exists, or null when it is fine. */
+function shallowNotice(
+  outlook: HuntOutlook,
+  bug: BugName,
+  extensionList: string,
+  seeds: number,
+): string | null {
+  if (outlook.kind === 'fine') return null
+  const bugTitle = BUG_INFO[bug].title
+  const deeper =
+    outlook.firstHit === null ? undefined : SEED_OPTIONS.find((n) => n >= (outlook.firstHit as number))
+  const reach =
+    outlook.firstHit === null
+      ? `it was not found within the first ${DEEP_SEEDS.toLocaleString()} seeds`
+      : `its first hit is at seed ${outlook.firstHit.toLocaleString()}`
+  const advice =
+    deeper !== undefined
+      ? `Hunt ${deeper.toLocaleString()} seeds to reach it, or switch the extension off.`
+      : 'Switch the extension off to hunt it.'
+  return (
+    `With ${extensionList} on, "${bugTitle}" is rarely found: ${reach}. ` +
+    `A hunt of ${seeds.toLocaleString()} seeds will probably report no violation even though the bug is there. ${advice}`
+  )
 }
 
 interface ProgressState {
@@ -44,8 +76,15 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
   const [shrinking, setShrinking] = useState(false)
   const [shrunk, setShrunk] = useState<ShrinkResult | null>(null)
   const [clean, setClean] = useState<number | null>(null)
+  /** The notice for the hunt that ran, kept so changing the pickers afterwards does not rewrite it. */
+  const [ranNotice, setRanNotice] = useState<string | null>(null)
 
   const huntId = useRef(0)
+
+  const notice =
+    choice === 'none'
+      ? null
+      : shallowNotice(huntOutlook(extensions, choice, seedCount), choice, extensionList, seedCount)
 
   const getWorker = (): Worker => {
     if (!workerRef.current) {
@@ -98,6 +137,7 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
     setShrinking(false)
     setShrunk(null)
     setClean(null)
+    setRanNotice(notice)
     setRunning(true)
     huntId.current++
     const request: FuzzRequest = {
@@ -180,6 +220,15 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
           : 'Hunts textbook Raft. Switch on Raft extensions in Controls to hunt with them.'}
       </p>
 
+      {notice && !running && (
+        <p
+          role="note"
+          className="rounded border border-amber-900/60 bg-amber-950/30 p-2 text-xs text-amber-100"
+        >
+          {notice}
+        </p>
+      )}
+
       <div>
         <div
           role="progressbar"
@@ -235,7 +284,14 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
         </div>
       )}
 
-      {clean !== null && !found && <p className="text-xs text-slate-400">No violation in {clean} seeds.</p>}
+      {clean !== null && !found && (
+        <div className="text-xs text-slate-400">
+          <p>No violation in {clean} seeds.</p>
+          {ranNotice && (
+            <p className="mt-1 text-amber-200">This does not show the bug is absent. {ranNotice}</p>
+          )}
+        </div>
+      )}
     </div>
   )
 }

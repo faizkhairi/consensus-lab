@@ -1,5 +1,14 @@
 import type { FuzzCase } from './fuzz'
-import { type BugFlags, type BugName, type ExtensionName, type InvariantId, NO_BUGS } from './types'
+import {
+  BUG_NAMES,
+  type BugFlags,
+  type BugName,
+  EXTENSION_NAMES,
+  type ExtensionFlags,
+  type ExtensionName,
+  type InvariantId,
+  NO_BUGS,
+} from './types'
 
 export interface BugInfo {
   readonly title: string
@@ -97,4 +106,64 @@ export const PINNED: Record<BugName, FuzzCase> = {
       },
     ],
   },
+}
+
+/** Seeds the deep fuzz gate runs, and so how far `REACH.within` is measured. */
+export const DEEP_SEEDS = 1000
+
+/**
+ * What a fuzz hunt reaches with each combination of extensions switched on. One table feeds both
+ * the deep fuzz gate (`tests/deep.fuzz.test.ts`) and the warning in the fuzzer panel, so they
+ * cannot disagree. Textbook Raft reaches every bug and has no row. A combination with no row
+ * here has not been measured.
+ */
+export interface Reach {
+  readonly extensions: readonly ExtensionName[]
+  /** Bugs the fuzzer finds within DEEP_SEEDS seeds. */
+  readonly within: readonly BugName[]
+  /** Bugs that need more seeds, with the first seed that finds each (pinned in the unit suite). */
+  readonly firstHit: Partial<Record<BugName, number>>
+}
+
+export const REACH: readonly Reach[] = [
+  {
+    // PreVote suppresses the failed elections that commitPriorTerm's Figure 8 schedule needs.
+    extensions: ['preVote'],
+    within: ['forgetVoteOnRestart', 'skipUpToDateCheck'],
+    firstHit: { commitPriorTerm: 9303 },
+  },
+]
+
+const activeNames = (extensions: ExtensionFlags | undefined): readonly ExtensionName[] =>
+  EXTENSION_NAMES.filter((name) => extensions?.[name])
+
+/** The measured row for exactly this set of extensions, or undefined for none or an unmeasured one. */
+export function reachFor(extensions: ExtensionFlags | undefined): Reach | undefined {
+  const active = activeNames(extensions)
+  return REACH.find(
+    (r) => r.extensions.length === active.length && r.extensions.every((n) => active.includes(n)),
+  )
+}
+
+/** The bugs that must be found within DEEP_SEEDS seeds with these extensions on. */
+export function deepReachable(extensions: ExtensionFlags | undefined): readonly BugName[] | undefined {
+  return activeNames(extensions).length === 0 ? BUG_NAMES : reachFor(extensions)?.within
+}
+
+export type HuntOutlook =
+  | { readonly kind: 'fine' }
+  /** The hunt may well come back clean even though the bug exists. */
+  | { readonly kind: 'tooShallow'; readonly firstHit: number | null }
+
+/** Whether a hunt of `seeds` seeds for `bug` is expected to find it with these extensions on. */
+export function huntOutlook(
+  extensions: ExtensionFlags | undefined,
+  bug: BugName,
+  seeds: number,
+): HuntOutlook {
+  const reach = reachFor(extensions)
+  if (reach === undefined || reach.within.includes(bug)) return { kind: 'fine' }
+  const firstHit = reach.firstHit[bug]
+  if (firstHit !== undefined && seeds >= firstHit) return { kind: 'fine' }
+  return { kind: 'tooShallow', firstHit: firstHit ?? null }
 }
