@@ -2,7 +2,16 @@ import { Cluster } from './cluster'
 import { fuzzConfig } from './config'
 import { generateFaults } from './nemesis'
 import { Rng } from './rng'
-import type { BugFlags, InvariantId, SimConfig, TimedAction, Violation } from './types'
+import {
+  activeExtensions,
+  type BugFlags,
+  type ExtensionFlags,
+  type InvariantId,
+  NO_EXTENSIONS,
+  type SimConfig,
+  type TimedAction,
+  type Violation,
+} from './types'
 
 export const DEFAULT_FUZZ_DURATION = 6000
 
@@ -12,6 +21,8 @@ export interface FuzzCase {
   readonly bugs: BugFlags
   readonly faults: readonly TimedAction[]
   readonly duration: number
+  /** Raft extensions switched on for this run; absent means none (textbook Raft). */
+  readonly extensions?: ExtensionFlags
 }
 
 export interface CaseResult {
@@ -25,13 +36,20 @@ export interface Counterexample {
   readonly violation: Violation
 }
 
-export function makeCase(seed: number, bugs: BugFlags, duration = DEFAULT_FUZZ_DURATION): FuzzCase {
+/** The fault schedule depends only on the seed, so the same case can be replayed with or without extensions. */
+export function makeCase(
+  seed: number,
+  bugs: BugFlags,
+  duration = DEFAULT_FUZZ_DURATION,
+  extensions?: ExtensionFlags,
+): FuzzCase {
   const faults = generateFaults(new Rng(seed).fork('nemesis'), { duration, nodeCount: 5 })
-  return { seed, bugs, faults, duration }
+  const active = activeExtensions(extensions)
+  return active ? { seed, bugs, faults, duration, extensions: active } : { seed, bugs, faults, duration }
 }
 
 export function caseConfig(fuzzCase: FuzzCase): SimConfig {
-  return fuzzConfig(fuzzCase.seed, fuzzCase.bugs)
+  return fuzzConfig(fuzzCase.seed, fuzzCase.bugs, fuzzCase.extensions ?? NO_EXTENSIONS)
 }
 
 export function runCase(fuzzCase: FuzzCase): CaseResult {
@@ -49,6 +67,7 @@ export interface HuntOptions {
   readonly seeds: number
   readonly startSeed?: number
   readonly duration?: number
+  readonly extensions?: ExtensionFlags
 }
 
 export interface HuntResult {
@@ -62,7 +81,7 @@ export function hunt(options: HuntOptions): HuntResult {
   const start = options.startSeed ?? 1
   let events = 0
   for (let i = 0; i < options.seeds; i++) {
-    const fuzzCase = makeCase(start + i, options.bugs, options.duration)
+    const fuzzCase = makeCase(start + i, options.bugs, options.duration, options.extensions)
     const result = runCase(fuzzCase)
     events += result.events
     if (result.violation) return { found: { fuzzCase, violation: result.violation }, tried: i + 1, events }

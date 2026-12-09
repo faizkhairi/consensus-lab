@@ -3,7 +3,7 @@ import type { FuzzCase } from '../sim/fuzz'
 import type { RaftNode } from '../sim/raft'
 import { PINNED } from '../sim/scenarios'
 import type { Session } from '../sim/session'
-import { NO_BUGS } from '../sim/types'
+import { activeExtensions, type ExtensionFlags, NO_BUGS } from '../sim/types'
 import type { SimController } from './controller'
 
 export type Panel = 'controls' | 'bugs' | 'fuzz'
@@ -20,21 +20,23 @@ export interface TourStep {
 /** Seed for the guided tour: a clean first election and a partition that tells the story well. */
 export const TOUR_SEED = 12
 
-export const interactiveSession = (seed: number): Session => ({
-  seed,
-  mode: 'interactive',
-  bugs: NO_BUGS,
-  timed: [],
-  recorded: [],
-})
+export const interactiveSession = (seed: number, extensions?: ExtensionFlags): Session => {
+  const session: Session = { seed, mode: 'interactive', bugs: NO_BUGS, timed: [], recorded: [] }
+  const active = activeExtensions(extensions)
+  return active ? { ...session, extensions: active } : session
+}
 
-export const replaySession = (fuzzCase: FuzzCase): Session => ({
-  seed: fuzzCase.seed,
-  mode: 'fuzz',
-  bugs: fuzzCase.bugs,
-  timed: fuzzCase.faults,
-  recorded: [],
-})
+export const replaySession = (fuzzCase: FuzzCase): Session => {
+  const session: Session = {
+    seed: fuzzCase.seed,
+    mode: 'fuzz',
+    bugs: fuzzCase.bugs,
+    timed: fuzzCase.faults,
+    recorded: [],
+  }
+  const active = activeExtensions(fuzzCase.extensions)
+  return active ? { ...session, extensions: active } : session
+}
 
 const liveLogsMatch = (cluster: Cluster) => {
   const live = cluster.nodes.filter((n) => n.alive)
@@ -46,6 +48,25 @@ const allCommitted = (cluster: Cluster) => {
   const leader = cluster.leader
   if (!leader) return false
   return cluster.nodes.every((n) => !n.alive || n.commitIndex === leader.log.length)
+}
+
+/**
+ * Replays and the tour load textbook sessions: the pinned counterexamples were found without any
+ * extension, so the same schedule would not fail with one on. Said next to the replay buttons, and
+ * in the tour only for a step that really switched extensions off.
+ */
+export const TEXTBOOK_NOTE =
+  'Replaying loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.'
+
+/** The tour's own wording: a tour step is not a replay, but it loads the same textbook run. */
+export const TOUR_NOTE =
+  'This step loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.'
+
+/** Enter a step and say whether doing so switched Raft extensions off. */
+export function enterStep(ctl: SimController, step: TourStep): boolean {
+  const had = ctl.session.extensions !== undefined
+  step.enter(ctl)
+  return had && ctl.session.extensions === undefined
 }
 
 export const TOUR: readonly TourStep[] = [

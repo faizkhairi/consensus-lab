@@ -1,5 +1,6 @@
 export type NodeId = number
-export type Role = 'follower' | 'candidate' | 'leader'
+/** `precandidate` exists only with PreVote: polling for support before it is allowed to bump its term. */
+export type Role = 'follower' | 'precandidate' | 'candidate' | 'leader'
 
 /** A log entry. `cmd` is unique per client write ("w12") or "noop" for a leader's term-start entry. */
 export interface LogEntry {
@@ -41,7 +42,38 @@ export interface AppendEntriesReply {
   readonly conflictIndex: number
 }
 
-export type Message = RequestVote | RequestVoteReply | AppendEntries | AppendEntriesReply
+/**
+ * PreVote (Ongaro's thesis, section 9.6). `term` is the term the sender would
+ * stand in (its current term + 1); neither side changes its term or vote.
+ */
+export interface PreVote {
+  readonly type: 'PreVote'
+  readonly term: number
+  /** The sender's pre-vote round, echoed in the reply so a late reply from an earlier round is ignored. */
+  readonly round: number
+  readonly candidateId: NodeId
+  readonly lastLogIndex: number
+  readonly lastLogTerm: number
+}
+
+export interface PreVoteReply {
+  readonly type: 'PreVoteReply'
+  /** The voter's real current term, so a stale precandidate can catch up. */
+  readonly term: number
+  /** The prospective term this reply answers. */
+  readonly prospectiveTerm: number
+  /** The pre-vote round this reply answers. */
+  readonly round: number
+  readonly granted: boolean
+}
+
+export type Message =
+  | RequestVote
+  | RequestVoteReply
+  | AppendEntries
+  | AppendEntriesReply
+  | PreVote
+  | PreVoteReply
 export type MessageType = Message['type']
 
 export interface Envelope {
@@ -59,6 +91,8 @@ export interface RaftConfig {
   readonly heartbeatInterval: number
   /** Cap on entries per AppendEntries; small values make lagging followers catch up in chunks. */
   readonly maxEntriesPerAppend: number
+  /** Ask for pre-votes before starting an election (thesis 9.6). Absent means off. */
+  readonly preVote?: boolean
 }
 
 export interface NetworkConfig {
@@ -86,6 +120,25 @@ export const NO_BUGS: BugFlags = Object.freeze({
 
 export type BugName = keyof BugFlags
 export const BUG_NAMES: readonly BugName[] = ['commitPriorTerm', 'forgetVoteOnRestart', 'skipUpToDateCheck']
+
+/**
+ * Optional Raft extensions from Ongaro's thesis. All of them default to off, so
+ * the default view and every pinned run stay textbook Raft.
+ */
+export interface ExtensionFlags {
+  /** A node polls a majority before bumping its term, so a rejoining node cannot disrupt a healthy leader. */
+  readonly preVote: boolean
+}
+
+export const NO_EXTENSIONS: ExtensionFlags = Object.freeze({ preVote: false })
+
+export type ExtensionName = keyof ExtensionFlags
+export const EXTENSION_NAMES: readonly ExtensionName[] = ['preVote']
+
+/** The switched-on extensions, or undefined when none is on (the textbook default). */
+export function activeExtensions(extensions: ExtensionFlags | undefined): ExtensionFlags | undefined {
+  return extensions && EXTENSION_NAMES.some((name) => extensions[name]) ? extensions : undefined
+}
 
 export interface WorkloadConfig {
   /** Client writes arrive every [min, max] virtual ms; null disables the automatic workload. */
@@ -158,6 +211,7 @@ export interface Violation {
 export type TraceKind =
   | 'elected'
   | 'candidate'
+  | 'preCandidate'
   | 'crash'
   | 'restart'
   | 'partition'

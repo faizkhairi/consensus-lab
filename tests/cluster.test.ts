@@ -4,7 +4,7 @@ import { interactiveConfig } from '../src/sim/config'
 import { caseConfig } from '../src/sim/fuzz'
 import type { RaftNode } from '../src/sim/raft'
 import { onlyBug, PINNED } from '../src/sim/scenarios'
-import { NO_BUGS } from '../src/sim/types'
+import { type ExtensionFlags, NO_BUGS, NO_EXTENSIONS } from '../src/sim/types'
 import { fingerprint, logsOf } from './helpers'
 
 function electedCluster(seed = 1): { cluster: Cluster; leader: RaftNode } {
@@ -252,5 +252,59 @@ describe('Cluster: determinism and replay', () => {
     while (cluster.step()) {}
     expect(cluster.nextEventTime).toBeNull()
     expect(cluster.step()).toBe(false)
+  })
+})
+
+describe('Cluster: PreVote stops a rejoining node from disrupting the leader', () => {
+  /** Cut one follower off for about ten election timeouts, then heal. */
+  function rejoin(extensions: ExtensionFlags) {
+    const cluster = new Cluster(interactiveConfig(1, NO_BUGS, extensions))
+    cluster.runUntil(1000)
+    const leader = cluster.leader as RaftNode
+    const term = leader.currentTerm
+    const loner = cluster.nodes[(leader.id + 1) % 5] as RaftNode
+    cluster.act({ type: 'partition', groups: [[loner.id]] })
+    cluster.runUntil(cluster.now + 3000)
+    const lonerTerm = loner.currentTerm
+    cluster.act({ type: 'heal' })
+    cluster.act({ type: 'write' })
+    cluster.runUntil(cluster.now + 1500)
+    return { cluster, leader, term, loner, lonerTerm }
+  }
+
+  it('without PreVote the isolated node bumps its term and forces the leader out on heal', () => {
+    const { cluster, leader, term, lonerTerm } = rejoin(NO_EXTENSIONS)
+    expect(lonerTerm).toBeGreaterThan(term + 5)
+    expect(cluster.trace.some((t) => t.kind === 'stepDown' && t.node === leader.id)).toBe(true)
+    expect(cluster.leader?.currentTerm).toBeGreaterThan(term)
+    expect(cluster.violation).toBeNull()
+  })
+
+  it('with PreVote the leader and its term survive the heal, and the node catches up', () => {
+    const { cluster, leader, term, loner, lonerTerm } = rejoin({ ...NO_EXTENSIONS, preVote: true })
+    expect(lonerTerm).toBe(term)
+    expect(
+      cluster.trace.filter((t) => t.kind === 'preCandidate' && t.node === loner.id).length,
+    ).toBeGreaterThan(5)
+    expect(cluster.leader).toBe(leader)
+    expect(leader.currentTerm).toBe(term)
+    expect(cluster.trace.some((t) => t.kind === 'stepDown')).toBe(false)
+    expect(loner.role).toBe('follower')
+    expect(new Set(logsOf(cluster)).size).toBe(1)
+    expect(loner.commitIndex).toBe(leader.log.length)
+    expect(cluster.violation).toBeNull()
+  })
+
+  it('with PreVote a crashed leader is still replaced', () => {
+    const cluster = new Cluster(interactiveConfig(4, NO_BUGS, { ...NO_EXTENSIONS, preVote: true }))
+    cluster.runUntil(1000)
+    const old = cluster.leader as RaftNode
+    cluster.act({ type: 'crashLeader' })
+    cluster.runUntil(cluster.now + 1500)
+    const next = cluster.leader
+    expect(next).not.toBeNull()
+    expect(next?.currentTerm).toBe(old.currentTerm + 1)
+    expect(cluster.trace.some((t) => t.kind === 'preCandidate')).toBe(true)
+    expect(cluster.violation).toBeNull()
   })
 })

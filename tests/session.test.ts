@@ -9,7 +9,8 @@ import {
   type Session,
   sessionConfig,
 } from '../src/sim/session'
-import { NO_BUGS } from '../src/sim/types'
+import { NO_BUGS, NO_EXTENSIONS } from '../src/sim/types'
+import { interactiveSession, replaySession } from '../src/ui/tour'
 
 const pinned = PINNED.commitPriorTerm
 const session: Session = {
@@ -64,6 +65,36 @@ describe('session', () => {
     for (const payload of bad) expect(decodeRun(encodeJson(payload))).toBeNull()
     expect(decodeRun('%%%not base64%%%')).toBeNull()
     expect(decodeRun(btoa('{not json'))).toBeNull()
+  })
+
+  it('carries switched-on extensions in an x list that old links lack', () => {
+    const preVote = { ...NO_EXTENSIONS, preVote: true }
+    const withExt: Session = { ...session, extensions: preVote }
+    const decoded = decodeRun(encodeRun({ session: withExt, time: 10 }))
+    expect(decoded?.session).toEqual(withExt)
+    expect(sessionConfig(withExt).raft.preVote).toBe(true)
+    expect(sessionConfig(session).raft).not.toHaveProperty('preVote')
+
+    // A textbook run encodes exactly as before, so links made before extensions keep working.
+    const old = { v: 1, s: 1, m: 'interactive', b: [], ta: [], ra: [], t: 0 }
+    expect(encodeRun({ session: { ...session, extensions: NO_EXTENSIONS }, time: 0 })).toBe(
+      encodeRun({ session, time: 0 }),
+    )
+    expect(decodeRun(encodeJson(old))?.session).not.toHaveProperty('extensions')
+    expect(decodeRun(encodeJson({ ...old, x: [] }))?.session).not.toHaveProperty('extensions')
+    expect(decodeRun(encodeJson({ ...old, x: ['preVote'] }))?.session.extensions).toEqual(preVote)
+    for (const x of [['leaseRead'], 'preVote', [1], {}, null])
+      expect(decodeRun(encodeJson({ ...old, x }))).toBeNull()
+  })
+
+  it('keeps extensions when a fuzz case or seed is opened in the player', () => {
+    const preVote = { ...NO_EXTENSIONS, preVote: true }
+    expect(interactiveSession(3)).not.toHaveProperty('extensions')
+    expect(interactiveSession(3, NO_EXTENSIONS)).not.toHaveProperty('extensions')
+    expect(interactiveSession(3, preVote).extensions).toEqual(preVote)
+    const fuzzCase = { seed: 4, bugs: NO_BUGS, faults: [], duration: 100 }
+    expect(replaySession(fuzzCase)).not.toHaveProperty('extensions')
+    expect(replaySession({ ...fuzzCase, extensions: preVote }).extensions).toEqual(preVote)
   })
 
   it('refuses a link past the replay limit, which would freeze the page', () => {

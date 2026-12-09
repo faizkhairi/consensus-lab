@@ -2,12 +2,14 @@ import type { Role } from '../sim/types'
 
 export const ROLE_COLOR: Record<Role, string> = {
   follower: '#94a3b8',
+  precandidate: '#fde68a',
   candidate: '#fbbf24',
   leader: '#34d399',
 }
 
 export const ROLE_COLOR_CRASHED: Record<Role, string> = {
   follower: '#334155',
+  precandidate: '#4b4527',
   candidate: '#4b3f1f',
   leader: '#0f2e24',
 }
@@ -17,6 +19,8 @@ export const VOTE_GRANTED_COLOR = '#6ee7b7'
 export const VOTE_DENIED_COLOR = '#fda4af'
 export const APPEND_ENTRIES_COLOR = '#7dd3fc'
 export const APPEND_REPLY_COLOR = '#bae6fd'
+export const PRE_VOTE_COLOR = '#c4b5fd'
+export const PRE_VOTE_REPLY_COLOR = '#ddd6fe'
 
 export const PARTITION_CUT_COLOR = '#f43f5e'
 export const VIOLATION_RING_COLOR = '#ef4444'
@@ -35,6 +39,7 @@ export const TIMELINE_MARKER_COLOR: Record<string, string> = {
 export const TRACE_COLOR: Record<string, string> = {
   elected: 'text-emerald-400',
   candidate: 'text-amber-300',
+  preCandidate: 'text-violet-300',
   crash: 'text-rose-400',
   restart: 'text-sky-300',
   partition: 'text-amber-400',

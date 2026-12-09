@@ -1,5 +1,13 @@
+import type { Role } from '../sim/types'
 import type { SimController } from './controller'
 import { useSim } from './useSim'
+
+const ROLE_LABEL: Record<Role, string> = {
+  follower: 'Follower',
+  precandidate: 'Pre-candidate',
+  candidate: 'Candidate',
+  leader: 'Leader',
+}
 
 interface Props {
   readonly ctl: SimController
@@ -49,7 +57,7 @@ export function NodeTable({ ctl }: Props) {
                   {serverName(node.id)}
                   {!node.alive && <span className="ml-1 text-xs text-rose-400">(down)</span>}
                 </td>
-                <td className="py-1.5 pr-3 capitalize text-slate-300">{node.role}</td>
+                <td className="py-1.5 pr-3 text-slate-300">{ROLE_LABEL[node.role]}</td>
                 <td className="py-1.5 pr-3 text-slate-300">{node.currentTerm}</td>
                 <td className="py-1.5 pr-3 text-slate-300">
                   {node.votedFor === null ? '-' : serverName(node.votedFor)}

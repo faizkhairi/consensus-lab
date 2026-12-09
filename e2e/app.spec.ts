@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { test as base, expect, type Page } from '@playwright/test'
 import { PINNED } from '../src/sim/scenarios'
 import { encodeRun } from '../src/sim/session'
+import { BUG_NAMES } from '../src/sim/types'
 import { replaySession } from '../src/ui/tour'
 
 const invariant = (page: Page, title: string) => page.getByRole('listitem').filter({ hasText: title })
@@ -57,6 +58,127 @@ test('a shared link replays the exact run, including its violation', async ({ pa
   await expect(page.getByRole('region', { name: 'Cluster' })).toContainText(
     /Leader Completeness violated at t = \d+ ms/,
   )
+})
+
+test('PreVote switches on from Controls, reaches the fuzzer and survives a share link', async ({ page }) => {
+  await page.goto('./')
+  const cluster = page.getByRole('region', { name: 'Cluster' })
+  const toggle = page.getByRole('switch', { name: 'PreVote' })
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(toggle).toHaveAccessibleDescription(
+    /rejoining after a partition cannot depose a healthy leader/,
+  )
+  await expect(
+    page.getByText('Switching one restarts this seed from t = 0 and clears your recorded actions.'),
+  ).toBeVisible()
+  await expect(cluster.getByText('Pre-vote granted')).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await expect(cluster.getByText('Pre-vote granted')).toBeVisible()
+  await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
+
+  await page.getByRole('tab', { name: 'Fuzzer' }).click()
+  await expect(
+    page.getByText('Hunts with the Raft extensions switched on in Controls: PreVote.'),
+  ).toBeVisible()
+  await page.getByRole('tab', { name: 'Controls' }).click()
+
+  await page.getByRole('button', { name: 'Share link' }).click()
+  await expect(page).toHaveURL(/#run=/)
+  const link = page.url()
+  await page.goto('about:blank')
+  await page.goto(link)
+  await expect(page.getByRole('switch', { name: 'PreVote' })).toHaveAttribute('aria-checked', 'true')
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(
+    results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id),
+  ).toEqual([])
+})
+
+test('the fuzzer says when PreVote makes the chosen bug too rare for the hunt', async ({ page }) => {
+  // A 1000 seed hunt in the browser takes up to half a minute when every worker is busy.
+  test.slow()
+  await page.goto('./')
+  await page.getByRole('switch', { name: 'PreVote' }).click()
+  await page.getByRole('tab', { name: 'Fuzzer' }).click()
+  const notice = page.getByRole('note').filter({ hasText: 'rarely found' })
+  await expect(notice).toContainText('its first hit is at seed 9,303')
+  await expect(notice).toContainText('Hunt 20,000 seeds to reach it')
+
+  await page.getByLabel('Seeds').selectOption('20000')
+  await expect(notice).toHaveCount(0)
+  await page.getByLabel('Seeds').selectOption('1000')
+  await expect(notice).toBeVisible()
+  await page.getByRole('button', { name: 'Hunt' }).click()
+  await expect(page.getByText('No violation in 1000 seeds.')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText('This does not show the bug is absent.')).toBeVisible()
+  // The same sentence once: the live note steps aside for the one that belongs to the finished hunt.
+  await expect(page.getByText('is rarely found')).toHaveCount(1)
+  // Changing a picker after the hunt brings the live note back for the new choice.
+  await page.getByLabel('Seeds').selectOption('5000')
+  await expect(notice).toBeVisible()
+  await page.getByLabel('Seeds').selectOption('1000')
+  // Back to the hunt that ran: its sentence is under the result again, so the live note is gone.
+  await expect(notice).toHaveCount(0)
+  await expect(page.getByText('is rarely found')).toHaveCount(1)
+
+  await page.getByLabel('Bug to hunt').selectOption('skipUpToDateCheck')
+  await expect(page.getByRole('note').filter({ hasText: 'rarely found' })).toHaveCount(0)
+})
+
+test('a pinned bug replay says it loads a textbook run, and only when an extension is on', async ({
+  page,
+}) => {
+  const note = page.getByText(
+    'Replaying loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.',
+  )
+  await page.goto('./')
+  const replay = page.getByRole('button', { name: 'Replay a pinned counterexample' })
+  await page.getByRole('button', { name: 'Inject a bug' }).click()
+  // The Bugs tab is up before the note is counted, so a missing note is not just a slow render.
+  await expect(replay.first()).toBeVisible()
+  await expect(note).toHaveCount(0)
+
+  await page.getByRole('tab', { name: 'Controls' }).click()
+  const toggle = page.getByRole('switch', { name: 'PreVote' })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: 'Inject a bug' }).click()
+  await expect(note).toBeVisible()
+  await expect(replay).toHaveCount(BUG_NAMES.length)
+  for (const button of await replay.all()) {
+    await expect(button).toHaveAccessibleDescription(/switches the Raft extensions off/)
+  }
+
+  // A live bug switch keeps the extensions, so the note must not claim the whole panel is textbook.
+  await page.getByRole('switch', { name: 'Commit entries from earlier terms' }).click()
+  await page.getByRole('tab', { name: 'Controls' }).click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+
+  await page.getByRole('tab', { name: 'Bugs' }).click()
+  await replay.first().click()
+  await page.getByRole('tab', { name: 'Controls' }).click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await page.getByRole('tab', { name: 'Bugs' }).click()
+  await expect(replay.first()).toBeVisible()
+  await expect(note).toHaveCount(0)
+})
+
+test('the tour says it switched extensions off only on the steps that do', async ({ page }) => {
+  const note =
+    'This step loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.'
+  await page.goto('./')
+  await page.getByRole('switch', { name: 'PreVote' }).click()
+  await page.getByRole('button', { name: 'Take the tour' }).click()
+  const tour = page.getByRole('region', { name: 'Guided tour' })
+  await expect(tour.getByRole('heading', { name: 'Leader election' })).toBeVisible()
+  await expect(tour).toContainText(note)
+  await expect(tour).toContainText('ready for the next step', { timeout: 30_000 })
+  await tour.getByRole('button', { name: 'Next' }).click()
+  await expect(tour.getByRole('heading', { name: 'Log replication' })).toBeVisible()
+  await expect(tour).not.toContainText(note)
 })
 
 test('clicking a server crashes it and labels it down', async ({ page }) => {

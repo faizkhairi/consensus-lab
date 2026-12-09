@@ -2,11 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import type { Counterexample, ShrinkResult } from '../sim/fuzz'
 import { INVARIANT_INFO } from '../sim/invariants'
 import { describeAction } from '../sim/nemesis'
-import { BUG_INFO, onlyBug } from '../sim/scenarios'
-import { BUG_NAMES, type BugFlags, type BugName, NO_BUGS } from '../sim/types'
+import {
+  BUG_INFO,
+  DEEP_SEEDS,
+  EXTENSION_INFO,
+  type HuntOutlook,
+  huntOutlook,
+  onlyBug,
+} from '../sim/scenarios'
+import { BUG_NAMES, type BugFlags, type BugName, EXTENSION_NAMES, NO_BUGS } from '../sim/types'
 import type { FuzzRequest, FuzzResponse } from '../worker/protocol'
 import type { SimController } from './controller'
 import { replaySession } from './tour'
+import { useSim } from './useSim'
 
 const SEED_OPTIONS = [1000, 5000, 20000]
 
@@ -21,6 +29,37 @@ function bugsFor(choice: BugChoice): BugFlags {
   return choice === 'none' ? NO_BUGS : onlyBug(choice)
 }
 
+/** Plain words for a hunt that is unlikely to find a bug that exists, or null when it is fine. */
+function shallowNotice(
+  outlook: HuntOutlook,
+  bug: BugName,
+  extensionList: string,
+  seeds: number,
+): string | null {
+  if (outlook.kind === 'fine') return null
+  if (outlook.kind === 'unmeasured') {
+    return (
+      `Nobody has measured how many seeds it takes to reach "${BUG_INFO[bug].title}" with ${extensionList} on. ` +
+      `A hunt of ${seeds.toLocaleString()} seeds that reports no violation proves little. Switch the extensions off to hunt it with a known reach.`
+    )
+  }
+  const bugTitle = BUG_INFO[bug].title
+  const deeper =
+    outlook.firstHit === null ? undefined : SEED_OPTIONS.find((n) => n >= (outlook.firstHit as number))
+  const reach =
+    outlook.firstHit === null
+      ? `it was not found within the first ${DEEP_SEEDS.toLocaleString()} seeds`
+      : `its first hit is at seed ${outlook.firstHit.toLocaleString()}`
+  const advice =
+    deeper !== undefined
+      ? `Hunt ${deeper.toLocaleString()} seeds to reach it, or switch the extension off.`
+      : 'Switch the extension off to hunt it.'
+  return (
+    `With ${extensionList} on, "${bugTitle}" is rarely found: ${reach}. ` +
+    `A hunt of ${seeds.toLocaleString()} seeds will probably report no violation even though the bug is there. ${advice}`
+  )
+}
+
 interface ProgressState {
   readonly tried: number
   readonly events: number
@@ -28,6 +67,11 @@ interface ProgressState {
 }
 
 export function FuzzPanel({ ctl, onReplay }: Props) {
+  useSim(ctl)
+  const extensions = ctl.session.extensions
+  const extensionList = EXTENSION_NAMES.filter((name) => extensions?.[name])
+    .map((name) => EXTENSION_INFO[name].title)
+    .join(', ')
   const workerRef = useRef<Worker | null>(null)
   const [choice, setChoice] = useState<BugChoice>('commitPriorTerm')
   const [seedCount, setSeedCount] = useState(5000)
@@ -38,8 +82,18 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
   const [shrinking, setShrinking] = useState(false)
   const [shrunk, setShrunk] = useState<ShrinkResult | null>(null)
   const [clean, setClean] = useState<number | null>(null)
+  /** The notice for the hunt that ran, kept so changing the pickers afterwards does not rewrite it. */
+  const [ranNotice, setRanNotice] = useState<string | null>(null)
 
   const huntId = useRef(0)
+
+  const notice =
+    choice === 'none'
+      ? null
+      : shallowNotice(huntOutlook(extensions, choice, seedCount), choice, extensionList, seedCount)
+
+  // After a clean hunt the sentence is already shown under the result: not twice.
+  const finishedWithThisNotice = clean !== null && !found && ranNotice === notice
 
   const getWorker = (): Worker => {
     if (!workerRef.current) {
@@ -92,6 +146,7 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
     setShrinking(false)
     setShrunk(null)
     setClean(null)
+    setRanNotice(notice)
     setRunning(true)
     huntId.current++
     const request: FuzzRequest = {
@@ -100,6 +155,7 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
       bugs: bugsFor(choice),
       seeds: seedCount,
       startSeed: 1,
+      extensions,
     }
     getWorker().postMessage(request)
   }
@@ -167,6 +223,21 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
         </button>
       </div>
 
+      <p className="text-xs text-slate-400">
+        {extensionList
+          ? `Hunts with the Raft extensions switched on in Controls: ${extensionList}.`
+          : 'Hunts textbook Raft. Switch on Raft extensions in Controls to hunt with them.'}
+      </p>
+
+      {notice && !running && !finishedWithThisNotice && (
+        <p
+          role="note"
+          className="rounded border border-amber-900/60 bg-amber-950/30 p-2 text-xs text-amber-100"
+        >
+          {notice}
+        </p>
+      )}
+
       <div>
         <div
           role="progressbar"
@@ -222,7 +293,14 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
         </div>
       )}
 
-      {clean !== null && !found && <p className="text-xs text-slate-400">No violation in {clean} seeds.</p>}
+      {clean !== null && !found && (
+        <div className="text-xs text-slate-400">
+          <p>No violation in {clean} seeds.</p>
+          {ranNotice && (
+            <p className="mt-1 text-amber-200">This does not show the bug is absent. {ranNotice}</p>
+          )}
+        </div>
+      )}
     </div>
   )
 }

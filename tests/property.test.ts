@@ -2,8 +2,8 @@ import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { Cluster } from '../src/sim/cluster'
 import { fuzzConfig, interactiveConfig } from '../src/sim/config'
-import type { Action, SimConfig, TimedAction } from '../src/sim/types'
-import { fingerprint } from './helpers'
+import { type Action, NO_BUGS, type SimConfig, type TimedAction } from '../src/sim/types'
+import { EXTENSION_SETS, fingerprint } from './helpers'
 
 const NODES = [0, 1, 2, 3, 4]
 const node = fc.integer({ min: 0, max: 4 })
@@ -87,6 +87,59 @@ describe('properties over random fault schedules', () => {
         for (const n of cluster.nodes) expect(n.commitIndex).toBe(leader?.log.length)
       }),
       { numRuns: 100 },
+    )
+  })
+})
+
+/** Each switched-on extension set must keep every property textbook Raft has. */
+describe.each(Object.entries(EXTENSION_SETS))('properties with %s', (_, extensions) => {
+  it('never violates a safety invariant (fuzzing profile)', () => {
+    fc.assert(
+      fc.property(seed, schedule, (s, faults) => {
+        expect(run(fuzzConfig(s, NO_BUGS, extensions), faults, 6000).violation).toBeNull()
+      }),
+      { numRuns: 100 },
+    )
+  })
+
+  it('never violates a safety invariant (interactive profile)', () => {
+    fc.assert(
+      fc.property(seed, schedule, (s, faults) => {
+        expect(run(interactiveConfig(s, NO_BUGS, extensions), faults, 6000).violation).toBeNull()
+      }),
+      { numRuns: 60 },
+    )
+  })
+
+  it('is deterministic for any seed and schedule', () => {
+    fc.assert(
+      fc.property(seed, schedule, (s, faults) => {
+        const a = new Cluster(fuzzConfig(s, NO_BUGS, extensions), { timed: faults })
+        const b = new Cluster(fuzzConfig(s, NO_BUGS, extensions), { timed: faults })
+        a.runUntil(3000)
+        b.runUntil(3000)
+        expect(fingerprint(a)).toBe(fingerprint(b))
+      }),
+      { numRuns: 25 },
+    )
+  })
+
+  it('recovers once the faults stop', () => {
+    fc.assert(
+      fc.property(seed, schedule, (s, faults) => {
+        const cluster = run(interactiveConfig(s, NO_BUGS, extensions), faults, 5000)
+        cluster.act({ type: 'heal' })
+        cluster.act({ type: 'dropRate', value: 0 })
+        for (const id of NODES) cluster.act({ type: 'restart', node: id })
+        cluster.runUntil(8000)
+        cluster.act({ type: 'write' })
+        cluster.runUntil(9000)
+        const leader = cluster.leader
+        expect(leader).not.toBeNull()
+        expect(leader?.log.at(-1)?.cmd).toMatch(/^w\d+$/)
+        for (const n of cluster.nodes) expect(n.commitIndex).toBe(leader?.log.length)
+      }),
+      { numRuns: 60 },
     )
   })
 })

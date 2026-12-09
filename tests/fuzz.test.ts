@@ -1,11 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
-import { BUG_INFO, onlyBug, PINNED } from '../src/sim/scenarios'
-import { BUG_NAMES, NO_BUGS } from '../src/sim/types'
+import { DEFAULT_FUZZ_DURATION, hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
+import { BUG_INFO, huntOutlook, onlyBug, PINNED, REACH, reachFor } from '../src/sim/scenarios'
+import {
+  BUG_NAMES,
+  type BugName,
+  EXTENSION_NAMES,
+  type ExtensionFlags,
+  NO_BUGS,
+  NO_EXTENSIONS,
+} from '../src/sim/types'
+import { EXTENSION_SETS } from './helpers'
+
+// Hunts take about a second each, and five or more under coverage instrumentation
+// while the other test files compete for the CPU.
+// The 300-seed correct-mode hunt has the same median runtime (about 1.0 s, 6 runs each, no
+// coverage) on main and on this branch, so the budget covers instrumentation, not a regression.
+const SLOW = 30_000
 
 describe('fuzz: correct mode', () => {
   // The same harness as the deep `npm run fuzz` gate, at a depth that fits the unit suite.
-  it('finds no violation in 300 seeds', () => {
+  it('finds no violation in 300 seeds', { timeout: SLOW }, () => {
     const result = hunt({ bugs: NO_BUGS, seeds: 300 })
     expect(result.found).toBeNull()
     expect(result.tried).toBe(300)
@@ -26,7 +40,9 @@ describe.each(BUG_NAMES)('fuzz: %s', (name) => {
   const bugs = onlyBug(name)
   const expected = BUG_INFO[name].breaks
 
-  it(`is caught within ${BUDGET[name]} seeds and shrinks to a smaller schedule that still fails`, () => {
+  it(`is caught within ${BUDGET[name]} seeds and shrinks to a smaller schedule that still fails`, {
+    timeout: SLOW,
+  }, () => {
     const { found } = hunt({ bugs, seeds: BUDGET[name] })
     expect(found).not.toBeNull()
     if (!found) return
@@ -56,5 +72,125 @@ describe('shrink', () => {
     const { shrunk, runs } = shrink(found, 3)
     expect(runs).toBeLessThanOrEqual(4) // three candidates plus the final duration trim
     expect(shrunk.violation.invariant).toBe(found.violation.invariant)
+  })
+})
+
+describe('fuzz: extensions in a case', () => {
+  const preVote = EXTENSION_SETS.PreVote
+
+  it('leaves the fault schedule alone and records only switched-on extensions', () => {
+    const plain = makeCase(12, NO_BUGS)
+    expect(makeCase(12, NO_BUGS, DEFAULT_FUZZ_DURATION, NO_EXTENSIONS)).toEqual(plain)
+    expect(plain).not.toHaveProperty('extensions')
+    const withPreVote = makeCase(12, NO_BUGS, DEFAULT_FUZZ_DURATION, preVote)
+    expect(withPreVote.faults).toEqual(plain.faults)
+    expect(withPreVote.extensions).toEqual(preVote)
+  })
+
+  it('changes the run it replays', () => {
+    const plain = runCase(makeCase(12, NO_BUGS))
+    const withPreVote = runCase(makeCase(12, NO_BUGS, DEFAULT_FUZZ_DURATION, preVote))
+    expect(withPreVote.events).not.toBe(plain.events)
+  })
+})
+
+// First hits with PreVote on: forgetVoteOnRestart at seed 164, skipUpToDateCheck at seed 1.
+// commitPriorTerm needs the Figure 8 schedule, which depends on elections that PreVote
+// suppresses, so its first hit moves from seed 77 to seed 9303: too deep for the unit
+// suite, so that seed is pinned instead.
+const PREVOTE_BUDGET = { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 } as const
+
+describe('fuzz: with PreVote', () => {
+  const extensions = EXTENSION_SETS.PreVote
+
+  it('finds no violation in 300 seeds', { timeout: SLOW }, () => {
+    const result = hunt({ bugs: NO_BUGS, seeds: 300, extensions })
+    expect(result.found).toBeNull()
+    expect(result.tried).toBe(300)
+  })
+
+  it.each(Object.entries(PREVOTE_BUDGET))(
+    'still catches %s within %i seeds, and shrinks with PreVote kept',
+    (name, budget) => {
+      const bug = name as keyof typeof PREVOTE_BUDGET
+      const { found } = hunt({ bugs: onlyBug(bug), seeds: budget, extensions })
+      expect(found?.violation.invariant).toBe(BUG_INFO[bug].breaks)
+      if (!found) return
+      // A short shrink is enough to show PreVote survives it; the full shrink is covered above.
+      const { shrunk } = shrink(found, 40)
+      expect(shrunk.fuzzCase.extensions).toEqual(extensions)
+      expect(runCase(shrunk.fuzzCase).violation).toEqual(shrunk.violation)
+    },
+    SLOW,
+  )
+
+  it('still catches commitPriorTerm on a rarer schedule', () => {
+    const fuzzCase = makeCase(9303, onlyBug('commitPriorTerm'), DEFAULT_FUZZ_DURATION, extensions)
+    expect(runCase(fuzzCase).violation?.invariant).toBe('leaderCompleteness')
+    expect(runCase({ ...fuzzCase, bugs: NO_BUGS }).violation).toBeNull()
+  })
+})
+
+describe('fuzz: what each hunt can be expected to reach', () => {
+  const preVote = EXTENSION_SETS.PreVote
+
+  it('warns that a 5,000 seed commitPriorTerm hunt with PreVote is too shallow, and not a deeper one', () => {
+    expect(huntOutlook(preVote, 'commitPriorTerm', 5000)).toEqual({ kind: 'tooShallow', firstHit: 9303 })
+    expect(huntOutlook(preVote, 'commitPriorTerm', 9302)).toEqual({ kind: 'tooShallow', firstHit: 9303 })
+    expect(huntOutlook(preVote, 'commitPriorTerm', 9303)).toEqual({ kind: 'fine' })
+    expect(huntOutlook(preVote, 'commitPriorTerm', 20000)).toEqual({ kind: 'fine' })
+  })
+
+  it('has nothing to say about bugs PreVote leaves reachable or textbook Raft, and calls an unmeasured set unmeasured', () => {
+    expect(huntOutlook(preVote, 'forgetVoteOnRestart', 1000)).toEqual({ kind: 'fine' })
+    expect(huntOutlook(preVote, 'skipUpToDateCheck', 1000)).toEqual({ kind: 'fine' })
+    expect(huntOutlook(undefined, 'commitPriorTerm', 1000)).toEqual({ kind: 'fine' })
+    expect(huntOutlook(NO_EXTENSIONS, 'commitPriorTerm', 1000)).toEqual({ kind: 'fine' })
+    // The same flags against a table that has no PreVote row are an unmeasured set, not a fine one.
+    expect(huntOutlook(preVote, 'forgetVoteOnRestart', 1000, [])).toEqual({ kind: 'unmeasured' })
+    expect(huntOutlook(preVote, 'commitPriorTerm', 20000, [])).toEqual({ kind: 'unmeasured' })
+  })
+
+  // Every combination of extensions the UI can produce, as flags.
+  const nonEmptySubsets: ExtensionFlags[] = Array.from(
+    { length: 2 ** EXTENSION_NAMES.length - 1 },
+    (_, i) => ({
+      ...NO_EXTENSIONS,
+      ...Object.fromEntries(EXTENSION_NAMES.map((name, bit) => [name, ((i + 1) >> bit) % 2 === 1])),
+    }),
+  )
+
+  it('gives every non-empty combination of extensions a measured row or an unmeasured outlook', () => {
+    expect(nonEmptySubsets).toHaveLength(2 ** EXTENSION_NAMES.length - 1)
+    for (const flags of nonEmptySubsets) {
+      for (const bug of BUG_NAMES) {
+        const outlook = huntOutlook(flags, bug, 1000)
+        if (reachFor(flags) === undefined) expect(outlook).toEqual({ kind: 'unmeasured' })
+        else expect(outlook.kind).not.toBe('unmeasured')
+      }
+    }
+  })
+
+  it('calls every combination unmeasured when the table has no row for it, whatever the bug and depth', () => {
+    for (const flags of nonEmptySubsets) {
+      for (const bug of BUG_NAMES) {
+        expect(huntOutlook(flags, bug, 100_000, [])).toEqual({ kind: 'unmeasured' })
+      }
+    }
+    expect(huntOutlook(NO_EXTENSIONS, 'commitPriorTerm', 1000, [])).toEqual({ kind: 'fine' })
+  })
+
+  it('has every recorded first hit find its bug at that seed and miss it at the seed just before, and are not also in the within list', () => {
+    for (const row of REACH) {
+      const extensions = Object.fromEntries(row.extensions.map((n) => [n, true]))
+      const flags = { ...NO_EXTENSIONS, ...extensions }
+      for (const [bug, seed] of Object.entries(row.firstHit) as [BugName, number][]) {
+        const fuzzCase = makeCase(seed, onlyBug(bug), DEFAULT_FUZZ_DURATION, flags)
+        expect(runCase(fuzzCase).violation?.invariant).toBe(BUG_INFO[bug].breaks)
+        const before = makeCase(seed - 1, onlyBug(bug), DEFAULT_FUZZ_DURATION, flags)
+        expect(runCase(before).violation).toBeNull()
+        expect(row.within).not.toContain(bug)
+      }
+    }
   })
 })

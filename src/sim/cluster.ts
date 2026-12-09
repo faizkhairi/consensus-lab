@@ -316,6 +316,13 @@ export class Cluster {
             node,
           )
           break
+        case 'becamePreCandidate':
+          this.log(
+            'preCandidate',
+            `${name(node.id)} timed out and asked for pre-votes for term ${node.currentTerm + 1}`,
+            node,
+          )
+          break
         case 'becameLeader':
           this.log('elected', `${name(node.id)} won the election for term ${node.currentTerm}`, node)
           this.noteViolations(this.oracle.onBecomeLeader(node, this.now, this.eventCount, effect.logLength))
