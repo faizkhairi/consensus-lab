@@ -116,18 +116,48 @@ test('the fuzzer says when PreVote makes the chosen bug too rare for the hunt', 
   await expect(page.getByRole('note').filter({ hasText: 'rarely found' })).toHaveCount(0)
 })
 
-test('a pinned bug replay says it runs without the Raft extensions', async ({ page }) => {
+test('a pinned bug replay says it loads a textbook run, and only when an extension is on', async ({
+  page,
+}) => {
+  const note = page.getByText(
+    'Replaying loads a textbook run: Raft extensions are switched off while it plays.',
+  )
   await page.goto('./')
+  await page.getByRole('button', { name: 'Inject a bug' }).click()
+  await expect(note).toHaveCount(0)
+
+  await page.getByRole('tab', { name: 'Controls' }).click()
   const toggle = page.getByRole('switch', { name: 'PreVote' })
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await page.getByRole('button', { name: 'Inject a bug' }).click()
-  await expect(
-    page.getByText(/This run is textbook Raft, so the Raft extensions are switched off/),
-  ).toBeVisible()
+  await expect(note.first()).toBeVisible()
+
+  // A live bug switch keeps the extensions, so the note must not claim the whole panel is textbook.
+  await page.getByRole('switch', { name: 'Commit entries from earlier terms' }).click()
+  await page.getByRole('tab', { name: 'Controls' }).click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+
+  await page.getByRole('tab', { name: 'Bugs' }).click()
   await page.getByRole('button', { name: 'Replay a pinned counterexample' }).first().click()
   await page.getByRole('tab', { name: 'Controls' }).click()
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await page.getByRole('tab', { name: 'Bugs' }).click()
+  await expect(note).toHaveCount(0)
+})
+
+test('the tour says it switched extensions off only on the steps that do', async ({ page }) => {
+  const note = 'Replaying loads a textbook run: Raft extensions are switched off while it plays.'
+  await page.goto('./')
+  await page.getByRole('switch', { name: 'PreVote' }).click()
+  await page.getByRole('button', { name: 'Take the tour' }).click()
+  const tour = page.getByRole('region', { name: 'Guided tour' })
+  await expect(tour.getByRole('heading', { name: 'Leader election' })).toBeVisible()
+  await expect(tour).toContainText(note)
+  await expect(tour).toContainText('ready for the next step', { timeout: 15_000 })
+  await tour.getByRole('button', { name: 'Next' }).click()
+  await expect(tour.getByRole('heading', { name: 'Log replication' })).toBeVisible()
+  await expect(tour).not.toContainText(note)
 })
 
 test('clicking a server crashes it and labels it down', async ({ page }) => {

@@ -27,7 +27,6 @@ export function BugPanel({ ctl }: Props) {
 
   return (
     <div className="flex flex-col gap-4 text-sm">
-      <p className="text-xs text-slate-400">Replaying a pinned counterexample: {TEXTBOOK_NOTE}</p>
       {BUG_NAMES.map((name) => {
         const info = BUG_INFO[name]
         const checked = bugs[name]
@@ -63,6 +62,7 @@ export function BugPanel({ ctl }: Props) {
             >
               Replay a pinned counterexample
             </button>
+            {ctl.session.extensions && <p className="mt-1 text-xs text-amber-200">{TEXTBOOK_NOTE}</p>}
           </div>
         )
       })}

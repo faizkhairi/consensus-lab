@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { type ExtensionFlags, NO_EXTENSIONS } from '../src/sim/types'
 import { SimController } from '../src/ui/controller'
-import { interactiveSession, TEXTBOOK_NOTE, TOUR, TOUR_SEED } from '../src/ui/tour'
+import { enterStep, interactiveSession, TEXTBOOK_NOTE, TOUR, TOUR_SEED } from '../src/ui/tour'
 
 /** Walk the tour headlessly and report how each step ended. */
 function walk() {
@@ -52,17 +53,27 @@ describe('guided tour', () => {
 })
 
 describe('guided tour with extensions on', () => {
-  it('says so in every step that loads a textbook run over a session with extensions', () => {
-    const dropped = TOUR.filter((step) => {
-      const ctl = new SimController(interactiveSession(TOUR_SEED, { preVote: true }))
-      step.enter(ctl)
-      return ctl.session.extensions === undefined
-    })
-    expect(dropped.map((step) => step.title)).toEqual([
+  const titlesThatDrop = (extensions?: ExtensionFlags) =>
+    TOUR.filter((step) => enterStep(new SimController(interactiveSession(TOUR_SEED, extensions)), step)).map(
+      (step) => step.title,
+    )
+
+  it('reports a dropped extension for the steps that load a textbook run, and only for them', () => {
+    expect(titlesThatDrop({ ...NO_EXTENSIONS, preVote: true })).toEqual([
       'Leader election',
       'A subtle bug: Figure 8',
       'One crash, two leaders',
     ])
-    for (const step of dropped) expect(step.body).toContain(TEXTBOOK_NOTE)
+  })
+
+  it('reports nothing when no extension is on, so the note is not shown for nothing', () => {
+    expect(titlesThatDrop()).toEqual([])
+  })
+
+  it('keeps the note out of the step text and words it as a statement about replaying', () => {
+    for (const step of TOUR) expect(step.body).not.toContain(TEXTBOOK_NOTE)
+    expect(TEXTBOOK_NOTE).toBe(
+      'Replaying loads a textbook run: Raft extensions are switched off while it plays.',
+    )
   })
 })

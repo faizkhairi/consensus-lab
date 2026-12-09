@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SimController, Snapshot } from './controller'
-import { type Panel, TOUR } from './tour'
+import { enterStep, type Panel, TEXTBOOK_NOTE, TOUR } from './tour'
 import { useSim } from './useSim'
 
 interface Props {
@@ -14,6 +14,8 @@ export function TourBar({ ctl, onSetTab, onExit }: Props) {
   const snapshots = useRef<Snapshot[]>([])
   const initialized = useRef(false)
   const [index, setIndex] = useState(0)
+  /** Per step: did entering it switch Raft extensions off. Said only where it happened. */
+  const [dropped, setDropped] = useState<Record<number, boolean>>({})
   // Handlers read the ref, not the render's `index`: a double click must not enter the same step twice.
   const current = useRef(0)
   const moveTo = (target: number) => {
@@ -27,7 +29,7 @@ export function TourBar({ ctl, onSetTab, onExit }: Props) {
     const step = TOUR[0]
     if (!step) return
     snapshots.current[0] = ctl.snapshot()
-    step.enter(ctl)
+    setDropped({ 0: enterStep(ctl, step) })
     if (step.panel) onSetTab(step.panel)
   }, [ctl, onSetTab])
 
@@ -44,7 +46,7 @@ export function TourBar({ ctl, onSetTab, onExit }: Props) {
     const nextStep = TOUR[target]
     if (!nextStep) return
     snapshots.current[target] = ctl.snapshot()
-    nextStep.enter(ctl)
+    setDropped((d) => ({ ...d, [target]: enterStep(ctl, nextStep) }))
     if (nextStep.panel) onSetTab(nextStep.panel)
     moveTo(target)
   }
@@ -56,7 +58,7 @@ export function TourBar({ ctl, onSetTab, onExit }: Props) {
     const snap = snapshots.current[target]
     if (!prevStep) return
     if (snap) ctl.restore(snap)
-    prevStep.enter(ctl)
+    setDropped((d) => ({ ...d, [target]: enterStep(ctl, prevStep) }))
     if (prevStep.panel) onSetTab(prevStep.panel)
     moveTo(target)
   }
@@ -78,6 +80,7 @@ export function TourBar({ ctl, onSetTab, onExit }: Props) {
         {step.body.map((paragraph) => (
           <p key={paragraph}>{paragraph}</p>
         ))}
+        {dropped[index] && <p className="text-xs text-amber-200">{TEXTBOOK_NOTE}</p>}
       </div>
       {statusLine && (
         <p role="status" className="mt-2 text-xs text-sky-300">
