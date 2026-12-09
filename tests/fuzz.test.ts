@@ -4,9 +4,13 @@ import { BUG_INFO, onlyBug, PINNED } from '../src/sim/scenarios'
 import { BUG_NAMES, NO_BUGS, NO_EXTENSIONS } from '../src/sim/types'
 import { EXTENSION_SETS } from './helpers'
 
+// Hunts take about a second each, and five or more under coverage instrumentation
+// while the other test files compete for the CPU.
+const SLOW = 30_000
+
 describe('fuzz: correct mode', () => {
   // The same harness as the deep `npm run fuzz` gate, at a depth that fits the unit suite.
-  it('finds no violation in 300 seeds', () => {
+  it('finds no violation in 300 seeds', { timeout: SLOW }, () => {
     const result = hunt({ bugs: NO_BUGS, seeds: 300 })
     expect(result.found).toBeNull()
     expect(result.tried).toBe(300)
@@ -27,7 +31,9 @@ describe.each(BUG_NAMES)('fuzz: %s', (name) => {
   const bugs = onlyBug(name)
   const expected = BUG_INFO[name].breaks
 
-  it(`is caught within ${BUDGET[name]} seeds and shrinks to a smaller schedule that still fails`, () => {
+  it(`is caught within ${BUDGET[name]} seeds and shrinks to a smaller schedule that still fails`, {
+    timeout: SLOW,
+  }, () => {
     const { found } = hunt({ bugs, seeds: BUDGET[name] })
     expect(found).not.toBeNull()
     if (!found) return
@@ -83,13 +89,11 @@ describe('fuzz: extensions in a case', () => {
 // commitPriorTerm needs the Figure 8 schedule, which depends on elections that PreVote
 // suppresses, so its first hit moves from seed 77 to seed 9303: too deep for the unit
 // suite, so that seed is pinned instead.
-const SLOW = 30_000
 const PREVOTE_BUDGET = { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 } as const
 
 describe('fuzz: with PreVote', () => {
   const extensions = EXTENSION_SETS.PreVote
 
-  // These hunts take a few seconds, more under coverage instrumentation.
   it('finds no violation in 300 seeds', { timeout: SLOW }, () => {
     const result = hunt({ bugs: NO_BUGS, seeds: 300, extensions })
     expect(result.found).toBeNull()
