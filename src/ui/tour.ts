@@ -3,7 +3,7 @@ import type { FuzzCase } from '../sim/fuzz'
 import type { RaftNode } from '../sim/raft'
 import { PINNED } from '../sim/scenarios'
 import type { Session } from '../sim/session'
-import { NO_BUGS } from '../sim/types'
+import { activeExtensions, type ExtensionFlags, NO_BUGS } from '../sim/types'
 import type { SimController } from './controller'
 
 export type Panel = 'controls' | 'bugs' | 'fuzz'
@@ -20,21 +20,23 @@ export interface TourStep {
 /** Seed for the guided tour: a clean first election and a partition that tells the story well. */
 export const TOUR_SEED = 12
 
-export const interactiveSession = (seed: number): Session => ({
-  seed,
-  mode: 'interactive',
-  bugs: NO_BUGS,
-  timed: [],
-  recorded: [],
-})
+export const interactiveSession = (seed: number, extensions?: ExtensionFlags): Session => {
+  const session: Session = { seed, mode: 'interactive', bugs: NO_BUGS, timed: [], recorded: [] }
+  const active = activeExtensions(extensions)
+  return active ? { ...session, extensions: active } : session
+}
 
-export const replaySession = (fuzzCase: FuzzCase): Session => ({
-  seed: fuzzCase.seed,
-  mode: 'fuzz',
-  bugs: fuzzCase.bugs,
-  timed: fuzzCase.faults,
-  recorded: [],
-})
+export const replaySession = (fuzzCase: FuzzCase): Session => {
+  const session: Session = {
+    seed: fuzzCase.seed,
+    mode: 'fuzz',
+    bugs: fuzzCase.bugs,
+    timed: fuzzCase.faults,
+    recorded: [],
+  }
+  const active = activeExtensions(fuzzCase.extensions)
+  return active ? { ...session, extensions: active } : session
+}
 
 const liveLogsMatch = (cluster: Cluster) => {
   const live = cluster.nodes.filter((n) => n.alive)

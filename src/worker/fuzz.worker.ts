@@ -26,7 +26,12 @@ async function run(request: Extract<FuzzRequest, { type: 'hunt' }>, id: number):
       return
     }
     const seeds = Math.min(CHUNK, request.seeds - tried)
-    const result = hunt({ bugs: request.bugs, seeds, startSeed: request.startSeed + tried })
+    const result = hunt({
+      bugs: request.bugs,
+      extensions: request.extensions,
+      seeds,
+      startSeed: request.startSeed + tried,
+    })
     tried += result.tried
     events += result.events
     if (result.found) {

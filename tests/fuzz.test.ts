@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
+import { DEFAULT_FUZZ_DURATION, hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
 import { BUG_INFO, onlyBug, PINNED } from '../src/sim/scenarios'
-import { BUG_NAMES, NO_BUGS } from '../src/sim/types'
+import { BUG_NAMES, NO_BUGS, NO_EXTENSIONS } from '../src/sim/types'
+import { EXTENSION_SETS } from './helpers'
 
 describe('fuzz: correct mode', () => {
   // The same harness as the deep `npm run fuzz` gate, at a depth that fits the unit suite.
@@ -56,5 +57,59 @@ describe('shrink', () => {
     const { shrunk, runs } = shrink(found, 3)
     expect(runs).toBeLessThanOrEqual(4) // three candidates plus the final duration trim
     expect(shrunk.violation.invariant).toBe(found.violation.invariant)
+  })
+})
+
+describe('fuzz: extensions in a case', () => {
+  const preVote = EXTENSION_SETS.PreVote
+
+  it('leaves the fault schedule alone and records only switched-on extensions', () => {
+    const plain = makeCase(12, NO_BUGS)
+    expect(makeCase(12, NO_BUGS, DEFAULT_FUZZ_DURATION, NO_EXTENSIONS)).toEqual(plain)
+    expect(plain).not.toHaveProperty('extensions')
+    const withPreVote = makeCase(12, NO_BUGS, DEFAULT_FUZZ_DURATION, preVote)
+    expect(withPreVote.faults).toEqual(plain.faults)
+    expect(withPreVote.extensions).toEqual(preVote)
+  })
+
+  it('changes the run it replays', () => {
+    const plain = runCase(makeCase(12, NO_BUGS))
+    const withPreVote = runCase(makeCase(12, NO_BUGS, DEFAULT_FUZZ_DURATION, preVote))
+    expect(withPreVote.events).not.toBe(plain.events)
+  })
+})
+
+// First hits with PreVote on: forgetVoteOnRestart at seed 164, skipUpToDateCheck at seed 1.
+// commitPriorTerm needs the Figure 8 schedule, which depends on elections that PreVote
+// suppresses, so its first hit moves from seed 77 to seed 9303: too deep for the unit
+// suite, so that seed is pinned instead.
+const PREVOTE_BUDGET = { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 } as const
+
+describe('fuzz: with PreVote', () => {
+  const extensions = EXTENSION_SETS.PreVote
+
+  it('finds no violation in 300 seeds', () => {
+    const result = hunt({ bugs: NO_BUGS, seeds: 300, extensions })
+    expect(result.found).toBeNull()
+    expect(result.tried).toBe(300)
+  })
+
+  it.each(Object.entries(PREVOTE_BUDGET))(
+    'still catches %s within %i seeds, and shrinks with PreVote kept',
+    (name, budget) => {
+      const bug = name as keyof typeof PREVOTE_BUDGET
+      const { found } = hunt({ bugs: onlyBug(bug), seeds: budget, extensions })
+      expect(found?.violation.invariant).toBe(BUG_INFO[bug].breaks)
+      if (!found) return
+      const { shrunk } = shrink(found)
+      expect(shrunk.fuzzCase.extensions).toEqual(extensions)
+      expect(runCase(shrunk.fuzzCase).violation).toEqual(shrunk.violation)
+    },
+  )
+
+  it('still catches commitPriorTerm on a rarer schedule', () => {
+    const fuzzCase = makeCase(9303, onlyBug('commitPriorTerm'), DEFAULT_FUZZ_DURATION, extensions)
+    expect(runCase(fuzzCase).violation?.invariant).toBe('leaderCompleteness')
+    expect(runCase({ ...fuzzCase, bugs: NO_BUGS }).violation).toBeNull()
   })
 })

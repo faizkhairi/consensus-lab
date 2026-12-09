@@ -131,6 +131,11 @@ export const NO_EXTENSIONS: ExtensionFlags = Object.freeze({ preVote: false })
 export type ExtensionName = keyof ExtensionFlags
 export const EXTENSION_NAMES: readonly ExtensionName[] = ['preVote']
 
+/** The switched-on extensions, or undefined when none is on (the textbook default). */
+export function activeExtensions(extensions: ExtensionFlags | undefined): ExtensionFlags | undefined {
+  return extensions && EXTENSION_NAMES.some((name) => extensions[name]) ? extensions : undefined
+}
+
 export interface WorkloadConfig {
   /** Client writes arrive every [min, max] virtual ms; null disables the automatic workload. */
   readonly intervalMin: number

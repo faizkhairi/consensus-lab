@@ -2,15 +2,8 @@ import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { Cluster } from '../src/sim/cluster'
 import { fuzzConfig, interactiveConfig } from '../src/sim/config'
-import {
-  type Action,
-  type ExtensionFlags,
-  NO_BUGS,
-  NO_EXTENSIONS,
-  type SimConfig,
-  type TimedAction,
-} from '../src/sim/types'
-import { fingerprint } from './helpers'
+import { type Action, NO_BUGS, type SimConfig, type TimedAction } from '../src/sim/types'
+import { EXTENSION_SETS, fingerprint } from './helpers'
 
 const NODES = [0, 1, 2, 3, 4]
 const node = fc.integer({ min: 0, max: 4 })
@@ -99,10 +92,6 @@ describe('properties over random fault schedules', () => {
 })
 
 /** Each switched-on extension set must keep every property textbook Raft has. */
-const EXTENSION_SETS: Record<string, ExtensionFlags> = {
-  PreVote: { ...NO_EXTENSIONS, preVote: true },
-}
-
 describe.each(Object.entries(EXTENSION_SETS))('properties with %s', (_, extensions) => {
   it('never violates a safety invariant (fuzzing profile)', () => {
     fc.assert(

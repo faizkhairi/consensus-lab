@@ -2,9 +2,13 @@ import { Cluster, type ClusterOptions } from './cluster'
 import { fuzzConfig, interactiveConfig } from './config'
 import {
   type Action,
+  activeExtensions,
   BUG_NAMES,
   type BugFlags,
+  EXTENSION_NAMES,
+  type ExtensionFlags,
   NO_BUGS,
+  NO_EXTENSIONS,
   type NodeId,
   type RecordedAction,
   type SimConfig,
@@ -24,12 +28,15 @@ export interface Session {
   readonly bugs: BugFlags
   readonly timed: readonly TimedAction[]
   readonly recorded: readonly RecordedAction[]
+  /** Raft extensions switched on; absent means none, which is how every session behaved before they existed. */
+  readonly extensions?: ExtensionFlags
 }
 
 export function sessionConfig(session: Session): SimConfig {
+  const extensions = session.extensions ?? NO_EXTENSIONS
   return session.mode === 'fuzz'
-    ? fuzzConfig(session.seed, session.bugs)
-    : interactiveConfig(session.seed, session.bugs)
+    ? fuzzConfig(session.seed, session.bugs, extensions)
+    : interactiveConfig(session.seed, session.bugs, extensions)
 }
 
 export function createCluster(
@@ -54,9 +61,14 @@ const VERSION = 1
  */
 export const MAX_SHARED_TIME = 600_000
 
-/** Encode a run for a URL fragment: compact JSON, then base64url. */
+/**
+ * Encode a run for a URL fragment: compact JSON, then base64url. `x` lists the
+ * switched-on extensions and is left out when there are none, so a textbook
+ * run encodes exactly as it did before extensions existed.
+ */
 export function encodeRun(run: SharedRun): string {
   const { session } = run
+  const extensions = activeExtensions(session.extensions)
   const payload = {
     v: VERSION,
     s: session.seed,
@@ -65,6 +77,7 @@ export function encodeRun(run: SharedRun): string {
     ta: session.timed,
     ra: session.recorded,
     t: Math.round(run.time),
+    ...(extensions ? { x: EXTENSION_NAMES.filter((name) => extensions[name]) } : {}),
   }
   const bytes = new TextEncoder().encode(JSON.stringify(payload))
   let binary = ''
@@ -83,7 +96,7 @@ export function decodeRun(encoded: string): SharedRun | null {
     return null
   }
   if (!isRecord(data) || data.v !== VERSION) return null
-  const { s, m, b, ta, ra, t } = data
+  const { s, m, b, ta, ra, t, x } = data
   if (
     !isUint32(s) ||
     (m !== 'interactive' && m !== 'fuzz') ||
@@ -95,12 +108,16 @@ export function decodeRun(encoded: string): SharedRun | null {
   if (!Array.isArray(b) || !b.every((name) => (BUG_NAMES as readonly unknown[]).includes(name))) return null
   if (!Array.isArray(ta) || !ta.every(isTimedAction)) return null
   if (!Array.isArray(ra) || !ra.every(isRecordedAction)) return null
+  // Links made before extensions existed have no `x`; an unknown name is refused, not ignored.
+  const knownExtension = (name: unknown) => (EXTENSION_NAMES as readonly unknown[]).includes(name)
+  if (x !== undefined && (!Array.isArray(x) || !x.every(knownExtension))) return null
   const bugs: Record<keyof BugFlags, boolean> = { ...NO_BUGS }
   for (const name of b as (keyof BugFlags)[]) bugs[name] = true
-  return {
-    session: { seed: s, mode: m, bugs, timed: ta, recorded: ra },
-    time: t,
-  }
+  const session: Session = { seed: s, mode: m, bugs, timed: ta, recorded: ra }
+  const extensions: Record<keyof ExtensionFlags, boolean> = { ...NO_EXTENSIONS }
+  for (const name of (x ?? []) as (keyof ExtensionFlags)[]) extensions[name] = true
+  const active = activeExtensions(extensions)
+  return { session: active ? { ...session, extensions: active } : session, time: t }
 }
 
 const MAX_NODES = 5

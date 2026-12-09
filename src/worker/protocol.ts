@@ -1,5 +1,5 @@
 import type { Counterexample, ShrinkResult } from '../sim/fuzz'
-import type { BugFlags } from '../sim/types'
+import type { BugFlags, ExtensionFlags } from '../sim/types'
 
 export type FuzzRequest =
   | {
@@ -7,6 +7,8 @@ export type FuzzRequest =
       /** Echoed on every response, so the page can drop messages from an earlier hunt. */
       readonly id: number
       readonly bugs: BugFlags
+      /** The extensions switched on in the page, so the hunt tests what the user is looking at. */
+      readonly extensions?: ExtensionFlags
       readonly seeds: number
       readonly startSeed: number
     }
