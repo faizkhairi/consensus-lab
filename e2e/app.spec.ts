@@ -254,7 +254,14 @@ test('log compaction shades the compacted prefix of each server log', async ({ p
   const write = page.getByRole('button', { name: 'Client write' })
   for (let i = 0; i < 10; i++) await write.click()
   await expect(page.getByText('Compacted into a snapshot')).toBeVisible({ timeout: 10_000 })
-  await expect(page.getByText(/^index 1, in S1's snapshot through index \d+$/)).toHaveCount(1)
+  // One note per server row, not one per compacted cell: up to 120 sentences of noise otherwise.
+  await expect(page.getByText(/^snapshot through index \d+$/).first()).toBeAttached()
+  await expect(page.getByText(/^index \d+, in S\d+'s snapshot/)).toHaveCount(0)
+  const noted = await page.getByText(/^snapshot through index \d+$/).count()
+  expect(noted).toBeGreaterThanOrEqual(1)
+  expect(noted).toBeLessThanOrEqual(5)
+  // The compacted cells themselves are hidden from assistive technology.
+  await expect(page.locator('td[aria-hidden="true"]').first()).toBeAttached()
 })
 
 test('clicking a server crashes it and labels it down', async ({ page }) => {
