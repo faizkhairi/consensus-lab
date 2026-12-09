@@ -9,7 +9,10 @@ import {
 
 /** Raft config fields for the switched-on extensions. Off adds nothing, so configs stay as they were. */
 function extensionConfig(extensions: ExtensionFlags): Partial<RaftConfig> {
-  return extensions.preVote ? { preVote: true } : {}
+  return {
+    ...(extensions.preVote ? { preVote: true } : {}),
+    ...(extensions.checkQuorum ? { checkQuorum: true } : {}),
+  }
 }
 
 /** Interactive defaults: timings in the ratio the Raft paper suggests (RTT << heartbeat << election timeout). */

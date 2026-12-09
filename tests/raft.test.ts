@@ -619,3 +619,102 @@ describe('RaftNode: PreVote (thesis 9.6)', () => {
     expect(node.preVotes.size).toBe(0)
   })
 })
+
+describe('RaftNode: CheckQuorum (thesis 6.2)', () => {
+  const QUORUM: RaftConfig = { ...CONFIG, checkQuorum: true }
+  // ceil(electionTimeoutMax 300 / heartbeatInterval 50): one check per election timeout.
+  const WINDOW = 6
+
+  /** Run heartbeats 1..beats after an election at t = 0, letting `reply` answer each one. */
+  function beat(node: RaftNode, beats: number, reply: (now: number) => void = () => {}): Effect[] {
+    let effects: Effect[] = []
+    for (let i = 1; i <= beats; i++) {
+      const now = i * 50
+      reply(now)
+      effects = node.onHeartbeatTimeout(now)
+    }
+    return effects
+  }
+
+  it('steps down in its own term once a full window passes without a majority', () => {
+    const node = makeNode(0, NO_BUGS, QUORUM)
+    elect(node)
+    const term = node.currentTerm
+    expect(only(beat(node, WINDOW - 1), 'AppendEntries')).toHaveLength(4)
+    expect(node.role).toBe('leader')
+    const effects = node.onHeartbeatTimeout(WINDOW * 50)
+    expect(effects).toContainEqual({ kind: 'steppedDown', from: 'leader', lostQuorum: true })
+    expect(effects).toContainEqual({ kind: 'heartbeatTimer', at: null })
+    expect(effects.some((e) => e.kind === 'electionTimer' && e.at !== null)).toBe(true)
+    expect(only(effects, 'AppendEntries')).toEqual([])
+    expect(node.role).toBe('follower')
+    expect(node.leaderId).toBeNull()
+    expect(node.currentTerm).toBe(term)
+    expect(node.votedFor).toBe(0)
+    expect(node.onClientRequest('w1')).toBeNull()
+  })
+
+  it('stays leader while two of four followers answer, success or not', () => {
+    const node = makeNode(0, NO_BUGS, QUORUM)
+    elect(node)
+    const rejected: AppendEntriesReply = { ...ok(1, 0), success: false, conflictIndex: 1 }
+    beat(node, WINDOW * 3, (now) => {
+      node.onMessage(1, ok(1, 1), now)
+      node.onMessage(2, rejected, now)
+    })
+    expect(node.role).toBe('leader')
+  })
+
+  it('needs a majority: one follower is not enough, and neither are replies from an old term', () => {
+    const lone = makeNode(0, NO_BUGS, QUORUM)
+    elect(lone)
+    beat(lone, WINDOW, (now) => lone.onMessage(1, ok(1, 1), now))
+    expect(lone.role).toBe('follower')
+
+    const node = makeNode(0, NO_BUGS, QUORUM)
+    node.currentTerm = 1
+    elect(node)
+    expect(node.currentTerm).toBe(2)
+    beat(node, WINDOW, (now) => {
+      node.onMessage(1, ok(1, 1), now)
+      node.onMessage(2, ok(1, 1), now)
+    })
+    expect(node.role).toBe('follower')
+  })
+
+  it('starts each window afresh: contact in an earlier window does not carry over', () => {
+    const node = makeNode(0, NO_BUGS, QUORUM)
+    elect(node)
+    beat(node, WINDOW, (now) => {
+      node.onMessage(1, ok(1, 1), now)
+      node.onMessage(2, ok(1, 1), now)
+    })
+    expect(node.role).toBe('leader')
+    for (let i = WINDOW + 1; i < 2 * WINDOW; i++) node.onHeartbeatTimeout(i * 50)
+    expect(node.role).toBe('leader')
+    node.onHeartbeatTimeout(2 * WINDOW * 50)
+    expect(node.role).toBe('follower')
+  })
+
+  it('is off by default: a leader with no replies keeps leading', () => {
+    const node = makeNode()
+    elect(node)
+    beat(node, WINDOW * 4)
+    expect(node.role).toBe('leader')
+    expect(node.heardFrom.size).toBe(0)
+  })
+
+  it('forgets the window on a crash and on a new term as leader', () => {
+    const node = makeNode(0, NO_BUGS, QUORUM)
+    elect(node)
+    beat(node, 3, (now) => node.onMessage(1, ok(1, 1), now))
+    expect(node.heardFrom.size).toBe(1)
+    expect(node.quorumBeats).toBe(3)
+    node.crash()
+    expect(node.heardFrom.size).toBe(0)
+    expect(node.quorumBeats).toBe(0)
+    node.restart(1000)
+    elect(node, 1000)
+    expect(node.quorumBeats).toBe(0)
+  })
+})

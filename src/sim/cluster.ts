@@ -328,7 +328,9 @@ export class Cluster {
           this.noteViolations(this.oracle.onBecomeLeader(node, this.now, this.eventCount, effect.logLength))
           break
         case 'steppedDown':
-          if (effect.from === 'leader') {
+          if (effect.lostQuorum) {
+            this.log('stepDown', `${name(node.id)} lost contact with a majority and stepped down`, node)
+          } else if (effect.from === 'leader') {
             this.log('stepDown', `${name(node.id)} saw term ${node.currentTerm} and stepped down`, node)
           }
           break
