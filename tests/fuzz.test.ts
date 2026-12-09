@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_FUZZ_DURATION, hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
+import { Cluster } from '../src/sim/cluster'
+import { caseConfig, DEFAULT_FUZZ_DURATION, hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
 import { BUG_INFO, huntOutlook, onlyBug, PINNED, REACH, reachFor } from '../src/sim/scenarios'
 import {
   BUG_NAMES,
@@ -9,7 +10,7 @@ import {
   NO_BUGS,
   NO_EXTENSIONS,
 } from '../src/sim/types'
-import { EXTENSION_SETS } from './helpers'
+import { EXTENSION_SETS, fingerprint } from './helpers'
 
 // Hunts take about a second each, and five or more under coverage instrumentation
 // while the other test files compete for the CPU.
@@ -94,14 +95,32 @@ describe('fuzz: extensions in a case', () => {
   })
 })
 
-// First hits with PreVote on: forgetVoteOnRestart at seed 164, skipUpToDateCheck at seed 1.
-// commitPriorTerm needs the Figure 8 schedule, which depends on elections that PreVote
-// suppresses, so its first hit moves from seed 77 to seed 9303: too deep for the unit
-// suite, so that seed is pinned instead.
-const PREVOTE_BUDGET = { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 } as const
+// Per extension set: seed budgets for the bugs the unit suite hunts (several times the
+// first hit), and pinned seeds for the bugs whose first hit is too deep for it.
+// PreVote suppresses most failed elections, and the Figure 8 schedule behind
+// commitPriorTerm needs a run of them, so its first hit moves from seed 77 to 9303
+// (1276 with CheckQuorum as well). CheckQuorum alone leaves every first hit in place.
+interface ExtensionFuzz {
+  readonly budget: Partial<Record<BugName, number>>
+  readonly pinned: Partial<Record<BugName, number>>
+}
+// The pinned seeds come from the REACH table, which the deep gate and the fuzzer panel read too.
+const firstHits = (name: string) => reachFor(EXTENSION_SETS[name])?.firstHit ?? {}
+const EXTENSION_FUZZ: Record<string, ExtensionFuzz> = {
+  PreVote: { budget: { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 }, pinned: firstHits('PreVote') },
+  CheckQuorum: { budget: BUDGET, pinned: firstHits('CheckQuorum') },
+  'PreVote and CheckQuorum': {
+    budget: { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 },
+    pinned: firstHits('PreVote and CheckQuorum'),
+  },
+}
 
-describe('fuzz: with PreVote', () => {
-  const extensions = EXTENSION_SETS.PreVote
+describe.each(Object.entries(EXTENSION_SETS))('fuzz: with %s', (label, extensions) => {
+  const plan = EXTENSION_FUZZ[label] as ExtensionFuzz
+
+  it('covers every bug, by budget or by a pinned seed', () => {
+    for (const name of BUG_NAMES) expect(plan.budget[name] ?? plan.pinned[name]).toBeDefined()
+  })
 
   it('finds no violation in 300 seeds', { timeout: SLOW }, () => {
     const result = hunt({ bugs: NO_BUGS, seeds: 300, extensions })
@@ -109,14 +128,14 @@ describe('fuzz: with PreVote', () => {
     expect(result.tried).toBe(300)
   })
 
-  it.each(Object.entries(PREVOTE_BUDGET))(
-    'still catches %s within %i seeds, and shrinks with PreVote kept',
+  it.each(Object.entries(plan.budget))(
+    'catches %s within %i seeds, and shrinks with the extensions kept',
     (name, budget) => {
-      const bug = name as keyof typeof PREVOTE_BUDGET
+      const bug = name as BugName
       const { found } = hunt({ bugs: onlyBug(bug), seeds: budget, extensions })
       expect(found?.violation.invariant).toBe(BUG_INFO[bug].breaks)
       if (!found) return
-      // A short shrink is enough to show PreVote survives it; the full shrink is covered above.
+      // A short shrink is enough to show the extensions survive it; the full shrink is covered above.
       const { shrunk } = shrink(found, 40)
       expect(shrunk.fuzzCase.extensions).toEqual(extensions)
       expect(runCase(shrunk.fuzzCase).violation).toEqual(shrunk.violation)
@@ -124,9 +143,10 @@ describe('fuzz: with PreVote', () => {
     SLOW,
   )
 
-  it('still catches commitPriorTerm on a rarer schedule', () => {
-    const fuzzCase = makeCase(9303, onlyBug('commitPriorTerm'), DEFAULT_FUZZ_DURATION, extensions)
-    expect(runCase(fuzzCase).violation?.invariant).toBe('leaderCompleteness')
+  it.each(Object.entries(plan.pinned))('catches %s at pinned seed %i', (name, seed) => {
+    const bug = name as BugName
+    const fuzzCase = makeCase(seed, onlyBug(bug), DEFAULT_FUZZ_DURATION, extensions)
+    expect(runCase(fuzzCase).violation?.invariant).toBe(BUG_INFO[bug].breaks)
     expect(runCase({ ...fuzzCase, bugs: NO_BUGS }).violation).toBeNull()
   })
 })
@@ -193,4 +213,48 @@ describe('fuzz: what each hunt can be expected to reach', () => {
       }
     }
   })
+})
+
+// The numbers quoted in docs/DESIGN.md for CheckQuorum. Hunts count seeds from 1, so the first
+// failing seed is exactly where `hunt` stops.
+describe('fuzz: the CheckQuorum figures in DESIGN.md', () => {
+  const firstSeed = (bug: BugName, extensions: ExtensionFlags) => {
+    const result = hunt({ bugs: onlyBug(bug), seeds: 400, extensions })
+    return result.found?.fuzzCase.seed
+  }
+
+  it('leaves the first failing seed of every bug as it is in textbook Raft: 77, 213 and 1', {
+    timeout: SLOW,
+  }, () => {
+    const quorum = EXTENSION_SETS.CheckQuorum as ExtensionFlags
+    expect(firstSeed('commitPriorTerm', quorum)).toBe(77)
+    expect(firstSeed('forgetVoteOnRestart', quorum)).toBe(213)
+    expect(firstSeed('skipUpToDateCheck', quorum)).toBe(1)
+    expect(firstSeed('commitPriorTerm', NO_EXTENSIONS)).toBe(77)
+  })
+
+  it('with PreVote as well, first fails forgetVoteOnRestart at 164 and skipUpToDateCheck at 1', {
+    timeout: SLOW,
+  }, () => {
+    const both = EXTENSION_SETS['PreVote and CheckQuorum'] as ExtensionFlags
+    expect(firstSeed('forgetVoteOnRestart', both)).toBe(164)
+    expect(firstSeed('skipUpToDateCheck', both)).toBe(1)
+  })
+
+  it(
+    'changes about half of the first 300 correct-mode runs: 158 of them',
+    () => {
+      const quorum = EXTENSION_SETS.CheckQuorum as ExtensionFlags
+      const print = (seed: number, extensions?: ExtensionFlags) => {
+        const fuzzCase = makeCase(seed, NO_BUGS, DEFAULT_FUZZ_DURATION, extensions)
+        const cluster = new Cluster(caseConfig(fuzzCase), { timed: fuzzCase.faults, recordTrace: false })
+        cluster.runUntil(fuzzCase.duration)
+        return fingerprint(cluster)
+      }
+      let changed = 0
+      for (let seed = 1; seed <= 300; seed++) if (print(seed) !== print(seed, quorum)) changed++
+      expect(changed).toBe(158)
+    },
+    SLOW,
+  )
 })

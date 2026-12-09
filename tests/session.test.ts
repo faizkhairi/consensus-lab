@@ -83,6 +83,11 @@ describe('session', () => {
     expect(decodeRun(encodeJson(old))?.session).not.toHaveProperty('extensions')
     expect(decodeRun(encodeJson({ ...old, x: [] }))?.session).not.toHaveProperty('extensions')
     expect(decodeRun(encodeJson({ ...old, x: ['preVote'] }))?.session.extensions).toEqual(preVote)
+    const both = { ...NO_EXTENSIONS, preVote: true, checkQuorum: true }
+    expect(decodeRun(encodeJson({ ...old, x: ['checkQuorum', 'preVote'] }))?.session.extensions).toEqual(both)
+    expect(
+      decodeRun(encodeRun({ session: { ...session, extensions: both }, time: 0 }))?.session.extensions,
+    ).toEqual(both)
     for (const x of [['leaseRead'], 'preVote', [1], {}, null])
       expect(decodeRun(encodeJson({ ...old, x }))).toBeNull()
   })

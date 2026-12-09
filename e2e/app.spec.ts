@@ -60,7 +60,10 @@ test('a shared link replays the exact run, including its violation', async ({ pa
   )
 })
 
-test('PreVote switches on from Controls, reaches the fuzzer and survives a share link', async ({ page }) => {
+const serious = (results: { violations: { id: string; impact?: string | null }[] }) =>
+  results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)
+
+test('PreVote switches on from Controls and reaches the fuzzer', async ({ page }) => {
   await page.goto('./')
   const cluster = page.getByRole('region', { name: 'Cluster' })
   const toggle = page.getByRole('switch', { name: 'PreVote' })
@@ -81,20 +84,47 @@ test('PreVote switches on from Controls, reaches the fuzzer and survives a share
   await expect(
     page.getByText('Hunts with the Raft extensions switched on in Controls: PreVote.'),
   ).toBeVisible()
-  await page.getByRole('tab', { name: 'Controls' }).click()
+})
 
+test('CheckQuorum switches on from Controls and reaches the fuzzer', async ({ page }) => {
+  await page.goto('./')
+  const toggle = page.getByRole('switch', { name: 'CheckQuorum' })
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
+
+  await page.getByRole('tab', { name: 'Fuzzer' }).click()
+  await expect(
+    page.getByText('Hunts with the Raft extensions switched on in Controls: CheckQuorum.'),
+  ).toBeVisible()
+})
+
+test('both extensions survive a share link', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('switch', { name: 'PreVote' }).click()
+  await page.getByRole('switch', { name: 'CheckQuorum' }).click()
+  // Switching restarts the run: share the one that has a leader, not the half-built restart.
+  await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
   await page.getByRole('button', { name: 'Share link' }).click()
   await expect(page).toHaveURL(/#run=/)
   const link = page.url()
   await page.goto('about:blank')
   await page.goto(link)
   await expect(page.getByRole('switch', { name: 'PreVote' })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('switch', { name: 'CheckQuorum' })).toHaveAttribute('aria-checked', 'true')
+})
+
+test('the extension switches have no serious or critical accessibility violations', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('switch', { name: 'PreVote' }).click()
+  await page.getByRole('switch', { name: 'CheckQuorum' }).click()
+  // Audit the settled page, not the moment of the restart.
+  await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze()
-  expect(
-    results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id),
-  ).toEqual([])
+  expect(serious(results)).toEqual([])
 })
 
 test('the fuzzer says when PreVote makes the chosen bug too rare for the hunt', async ({ page }) => {

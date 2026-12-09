@@ -27,7 +27,8 @@ export type Effect =
   | { readonly kind: 'becamePreCandidate' }
   /** `logLength` is the log length at the moment of winning, before the term-start no-op. */
   | { readonly kind: 'becameLeader'; readonly logLength: number }
-  | { readonly kind: 'steppedDown'; readonly from: Role }
+  /** `lostQuorum` marks a CheckQuorum step-down, which keeps the term (thesis 6.2). */
+  | { readonly kind: 'steppedDown'; readonly from: Role; readonly lostQuorum?: true }
   | { readonly kind: 'commit'; readonly from: number; readonly to: number }
   | { readonly kind: 'logAppended'; readonly from: number }
   | { readonly kind: 'logTruncated'; readonly from: number; readonly role: Role }
@@ -65,6 +66,10 @@ export class RaftNode {
    * -Infinity means never, so a fresh or restarted node can grant pre-votes at once.
    */
   lastLeaderContact = Number.NEGATIVE_INFINITY
+  /** CheckQuorum: peers that answered an AppendEntries in the current check window. */
+  readonly heardFrom = new Set<NodeId>()
+  /** CheckQuorum: heartbeats sent since the last check. */
+  quorumBeats = 0
   readonly nextIndex: number[]
   readonly matchIndex: number[]
 
@@ -108,6 +113,8 @@ export class RaftNode {
     this.votes.clear()
     this.preVotes.clear()
     this.lastLeaderContact = Number.NEGATIVE_INFINITY
+    this.heardFrom.clear()
+    this.quorumBeats = 0
   }
 
   restart(now: number): Effect[] {
@@ -178,9 +185,47 @@ export class RaftNode {
   onHeartbeatTimeout(now: number): Effect[] {
     if (!this.alive || this.role !== 'leader') return []
     const effects: Effect[] = []
+    if (this.config.checkQuorum && this.lostQuorum()) {
+      this.stepDownForQuorum(now, effects)
+      return effects
+    }
     for (const peer of this.peers) this.sendAppend(peer, effects)
     effects.push({ kind: 'heartbeatTimer', at: now + this.config.heartbeatInterval })
     return effects
+  }
+
+  /**
+   * CheckQuorum (thesis 6.2): every ceil(electionTimeoutMax / heartbeatInterval)
+   * heartbeats, which spans at least one full election timeout, the leader
+   * checks that a majority (itself included) answered it during that window.
+   * Counting beats instead of setting another timer keeps the event stream and
+   * the random draws unchanged while the leader stays in contact.
+   */
+  private lostQuorum(): boolean {
+    this.quorumBeats++
+    const window = Math.ceil(this.config.electionTimeoutMax / this.config.heartbeatInterval)
+    if (this.quorumBeats < window) return false
+    const lost = !this.hasMajority(this.heardFrom.size + 1)
+    this.quorumBeats = 0
+    this.heardFrom.clear()
+    return lost
+  }
+
+  /**
+   * A leader cut off from a majority cannot commit anything, and a new leader
+   * may already be serving on the majority side. It steps down in its own
+   * term, so it stops accepting writes, and waits for an election timeout like
+   * any follower.
+   */
+  private stepDownForQuorum(now: number, effects: Effect[]): void {
+    this.role = 'follower'
+    this.leaderId = null
+    this.votes.clear()
+    effects.push(
+      { kind: 'steppedDown', from: 'leader', lostQuorum: true },
+      { kind: 'heartbeatTimer', at: null },
+      this.resetElectionTimer(now),
+    )
   }
 
   /** Returns null when this node cannot accept writes (not the leader, or down). */
@@ -332,6 +377,8 @@ export class RaftNode {
 
   private handleAppendEntriesReply(from: NodeId, msg: AppendEntriesReply, effects: Effect[]): void {
     if (this.role !== 'leader' || msg.term !== this.currentTerm) return
+    // Any reply in our term, success or not, shows the peer still accepts us as leader.
+    if (this.config.checkQuorum) this.heardFrom.add(from)
     if (msg.success) {
       const previousMatch = this.matchIndex[from] ?? 0
       if (msg.matchIndex <= previousMatch) return // stale or duplicate reply: no progress
@@ -366,6 +413,8 @@ export class RaftNode {
   private becomeLeader(now: number, effects: Effect[]): void {
     this.role = 'leader'
     this.leaderId = this.id
+    this.heardFrom.clear()
+    this.quorumBeats = 0
     for (const peer of this.peers) {
       this.nextIndex[peer] = this.lastLogIndex + 1
       this.matchIndex[peer] = 0

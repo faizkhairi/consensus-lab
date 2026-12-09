@@ -93,6 +93,8 @@ export interface RaftConfig {
   readonly maxEntriesPerAppend: number
   /** Ask for pre-votes before starting an election (thesis 9.6). Absent means off. */
   readonly preVote?: boolean
+  /** A leader steps down when it has not heard from a majority within a window of one election timeout (thesis 6.2). Absent means off. */
+  readonly checkQuorum?: boolean
 }
 
 export interface NetworkConfig {
@@ -128,12 +130,14 @@ export const BUG_NAMES: readonly BugName[] = ['commitPriorTerm', 'forgetVoteOnRe
 export interface ExtensionFlags {
   /** A node polls a majority before bumping its term, so a rejoining node cannot disrupt a healthy leader. */
   readonly preVote: boolean
+  /** A leader that loses contact with a majority steps down, so a stale leader stops accepting writes. */
+  readonly checkQuorum: boolean
 }
 
-export const NO_EXTENSIONS: ExtensionFlags = Object.freeze({ preVote: false })
+export const NO_EXTENSIONS: ExtensionFlags = Object.freeze({ preVote: false, checkQuorum: false })
 
 export type ExtensionName = keyof ExtensionFlags
-export const EXTENSION_NAMES: readonly ExtensionName[] = ['preVote']
+export const EXTENSION_NAMES: readonly ExtensionName[] = ['preVote', 'checkQuorum']
 
 /** The switched-on extensions, or undefined when none is on (the textbook default). */
 export function activeExtensions(extensions: ExtensionFlags | undefined): ExtensionFlags | undefined {

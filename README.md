@@ -23,9 +23,10 @@ A deterministic simulator of the [Raft](https://raft.github.io/) consensus algor
 
 ## Raft extensions
 
-The default cluster runs Raft as the paper describes it. Optional extensions from Diego Ongaro's PhD thesis can be switched on under Controls. Each is off by default, so the guided tour, the pinned counterexamples and existing share links replay exactly as before. A share link records the extensions that were on, and the fuzzer hunts with them.
+The default cluster runs Raft as the paper describes it. Optional extensions from Diego Ongaro's PhD thesis can be switched on under Controls, one at a time or together. Each is off by default, so the guided tour, the pinned counterexamples and existing share links replay exactly as before. A share link records the extensions that were on, and the fuzzer hunts with them.
 
 - **PreVote** (thesis section 9.6). A server whose election timer fires first asks the others whether it could win, and starts a real election only if a majority says yes. A server that was cut off and comes back can no longer force a healthy leader to step down by arriving with a higher term.
+- **CheckQuorum** (thesis section 6.2). A leader that has not heard from a majority within a window of one election timeout steps down, so it takes between one and two election timeouts to notice after a cut. Cut off in a minority, it stops accepting client writes it could never commit, instead of leading on until the partition heals.
 
 ## How it works
 
@@ -84,7 +85,7 @@ docs/         design notes
 - Each safety check has a positive control: a hand-built bad state that the check must report.
 - Property tests (fast-check) generate random fault schedules and assert that safety holds, that runs are deterministic, and that the cluster recovers once faults stop.
 - Pinned counterexamples must fail with their bug switched on and pass with it off.
-- Playwright tests the built site: the election on load, stepping forward and back, share-link replay and its violation banner, crashing a server by clicking it, the Inject a bug shortcut, the PreVote switch and its share link, the phone playback dock, the tour (including ending it mid-step), and fuzz-then-replay. They fail on any console error and run an axe accessibility scan at desktop and phone widths.
+- Playwright tests the built site: the election on load, stepping forward and back, share-link replay and its violation banner, crashing a server by clicking it, the Inject a bug shortcut, the Raft extension switches and their share link, the phone playback dock, the tour (including ending it mid-step), and fuzz-then-replay. They fail on any console error and run an axe accessibility scan at desktop and phone widths.
 
 The site deploys only after every check passes.
 
@@ -94,7 +95,6 @@ Out of scope today, and possible next steps:
 
 - cluster membership changes (joint consensus);
 - log compaction and snapshots;
-- CheckQuorum;
 - linearizable reads and client sessions.
 
 ## References

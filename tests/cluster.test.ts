@@ -308,3 +308,68 @@ describe('Cluster: PreVote stops a rejoining node from disrupting the leader', (
     expect(cluster.violation).toBeNull()
   })
 })
+
+describe('Cluster: CheckQuorum makes a leader cut off in a minority step down', () => {
+  /** Isolate the leader with `withFollowers` followers for 2 s, then heal. */
+  function isolate(withFollowers: number, extensions: ExtensionFlags) {
+    const cluster = new Cluster(interactiveConfig(3, NO_BUGS, extensions))
+    cluster.runUntil(1000)
+    const leader = cluster.leader as RaftNode
+    const term = leader.currentTerm
+    const cutAt = cluster.now
+    cluster.act({ type: 'isolateLeader', withFollowers, healAfter: 2000 })
+    cluster.runUntil(cutAt + 1500)
+    return { cluster, leader, term, cutAt }
+  }
+  const quorum = { ...NO_EXTENSIONS, checkQuorum: true }
+  const ELECTION_TIMEOUT_MAX = interactiveConfig(3).raft.electionTimeoutMax
+
+  it('without CheckQuorum the minority leader keeps leading and takes writes it cannot commit', () => {
+    const { cluster, leader, term } = isolate(1, NO_EXTENSIONS)
+    expect(leader.role).toBe('leader')
+    expect(leader.currentTerm).toBe(term)
+    const before = leader.log.length
+    cluster.act({ type: 'write', target: leader.id })
+    expect(leader.log.length).toBe(before + 1)
+    expect(cluster.violation).toBeNull()
+  })
+
+  it('with CheckQuorum the minority leader steps down within two election timeouts and rejects writes', () => {
+    const { cluster, leader, term, cutAt } = isolate(1, quorum)
+    const stepDown = cluster.trace.find((t) => t.kind === 'stepDown' && t.node === leader.id)
+    expect(stepDown?.detail).toBe(`S${leader.id + 1} lost contact with a majority and stepped down`)
+    expect((stepDown?.time ?? Number.POSITIVE_INFINITY) - cutAt).toBeLessThanOrEqual(2 * ELECTION_TIMEOUT_MAX)
+    expect(stepDown?.term).toBe(term)
+    expect(leader.role).not.toBe('leader')
+    const rejected = cluster.stats.rejectedWrites
+    const before = leader.log.length
+    cluster.act({ type: 'write', target: leader.id })
+    expect(cluster.stats.rejectedWrites).toBe(rejected + 1)
+    expect(leader.log.length).toBe(before)
+    // The majority side elects its own leader meanwhile.
+    expect(cluster.leader?.currentTerm).toBeGreaterThan(term)
+    cluster.runUntil(cluster.now + 2000)
+    expect(new Set(logsOf(cluster)).size).toBe(1)
+    expect(cluster.violation).toBeNull()
+  })
+
+  it('a leader isolated with two followers still holds a majority of five and keeps leading', () => {
+    const { cluster, leader, term } = isolate(2, quorum)
+    expect(leader.role).toBe('leader')
+    expect(leader.currentTerm).toBe(term)
+    expect(cluster.trace.some((t) => t.kind === 'stepDown')).toBe(false)
+    expect(cluster.violation).toBeNull()
+  })
+
+  it('combined with PreVote, the stepped-down leader stays at its term until the heal', () => {
+    const { cluster, leader, term } = isolate(1, { ...quorum, preVote: true })
+    expect(cluster.trace.some((t) => t.kind === 'stepDown' && t.node === leader.id)).toBe(true)
+    expect(leader.role).not.toBe('leader')
+    // With PreVote the minority side never bumps its term, so the old leader is still on it.
+    expect(leader.currentTerm).toBe(term)
+    cluster.runUntil(cluster.now + 2000)
+    expect(cluster.leader).not.toBeNull()
+    expect(new Set(logsOf(cluster)).size).toBe(1)
+    expect(cluster.violation).toBeNull()
+  })
+})

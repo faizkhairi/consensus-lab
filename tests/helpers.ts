@@ -5,6 +5,8 @@ import { type ExtensionFlags, NO_EXTENSIONS } from '../src/sim/types'
 /** Every extension combination the property and fuzz suites cover. */
 export const EXTENSION_SETS: Record<string, ExtensionFlags> = {
   PreVote: { ...NO_EXTENSIONS, preVote: true },
+  CheckQuorum: { ...NO_EXTENSIONS, checkQuorum: true },
+  'PreVote and CheckQuorum': { ...NO_EXTENSIONS, preVote: true, checkQuorum: true },
 }
 
 /** A fingerprint of everything observable about a run: its trace and every node's state. */

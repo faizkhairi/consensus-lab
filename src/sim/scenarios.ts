@@ -30,6 +30,13 @@ export const EXTENSION_INFO: Record<ExtensionName, ExtensionInfo> = {
       'A server that times out first asks whether it could win before it bumps its term, so a server ' +
       'rejoining after a partition cannot depose a healthy leader (thesis section 9.6).',
   },
+  checkQuorum: {
+    title: 'CheckQuorum',
+    summary:
+      'A leader that has not heard from a majority within a window of one election timeout steps down, ' +
+      'so a leader cut off in a minority stops accepting writes it could never commit, after at most ' +
+      'two election timeouts (thesis section 6.2).',
+  },
 }
 
 export const BUG_INFO: Record<BugName, BugInfo> = {
@@ -131,6 +138,13 @@ export const REACH: readonly Reach[] = [
     extensions: ['preVote'],
     within: ['forgetVoteOnRestart', 'skipUpToDateCheck'],
     firstHit: { commitPriorTerm: 9303 },
+  },
+  // CheckQuorum alone leaves every first hit where textbook Raft has it.
+  { extensions: ['checkQuorum'], within: BUG_NAMES, firstHit: {} },
+  {
+    extensions: ['preVote', 'checkQuorum'],
+    within: ['forgetVoteOnRestart', 'skipUpToDateCheck'],
+    firstHit: { commitPriorTerm: 1276 },
   },
 ]
 
