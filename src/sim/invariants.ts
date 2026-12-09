@@ -245,6 +245,16 @@ export class Oracle {
           return found
         }
       }
+      if (floor > 0 && a.term(floor) !== b.term(floor)) {
+        // The terms differ at the floor, so the logs may still agree further down, but only the
+        // side without the higher snapshot shows what is there. Its entries are compared with
+        // what was committed, which is what the other side's snapshot must hold.
+        const hidden = this.checkBelowFloor(a.base < b.base ? a : b, a.base < b.base ? b : a, floor)
+        if (hidden) {
+          this.report(found, { ...hidden, time, eventIndex })
+          return found
+        }
+      }
       if (floor > 0 && a.term(m) === b.term(m) && a.digest(floor) !== b.digest(floor)) {
         this.report(found, {
           invariant: 'logMatching',
@@ -258,6 +268,36 @@ export class Oracle {
       }
     }
     return found
+  }
+
+  /**
+   * Log Matching below the floor, where `snapshotted` holds only a digest and `visible` still
+   * holds entries. Finds the highest index under the floor where `visible` agrees on term with
+   * the committed entries, then requires every entry up to it to match them too.
+   */
+  private checkBelowFloor(
+    visible: View,
+    snapshotted: View,
+    floor: number,
+  ): Omit<Violation, 'time' | 'eventIndex'> | null {
+    for (let j = floor - 1; j > visible.base; j--) {
+      const known = this.committed[j - 1]
+      if (known === undefined || visible.entry(j)?.term !== known.term) continue
+      for (let i = j; i > visible.base; i--) {
+        if (!sameEntry(visible.entry(i), this.committed[i - 1])) {
+          return {
+            invariant: 'logMatching',
+            nodes: [visible.node.id, snapshotted.node.id],
+            index: i,
+            message:
+              `${name(visible.node.id)} agrees with the committed entries on term ${known.term} at index ${j}, ` +
+              `which ${name(snapshotted.node.id)} holds inside its snapshot, but differs at index ${i}.`,
+          }
+        }
+      }
+      return null
+    }
+    return null
   }
 
   /** Whether a snapshot's last term and digest match the committed entries up to its last index. */

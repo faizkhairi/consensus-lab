@@ -200,6 +200,24 @@ describe('Oracle with snapshots', () => {
     expect(v?.message).toBe('S1 and S5 agree on term 2 at index 4 but differ at or below index 3.')
   })
 
+  it('Log Matching finds a mismatch under one side snapshot when the terms differ at the floor', () => {
+    const oracle = committedOracle()
+    const snapshotted = withSnap(0, 2, snap(LOG.slice(0, 3)))
+    // The terms differ at index 3 (the floor), so the old search stopped there. Below it this
+    // log agrees with the committed entries on term 1 at index 2, but holds a different entry.
+    const visible = node(1, 3, [e(1, 'a'), e(1, 'X'), e(3, 'c')])
+    const [v] = oracle.checkLogMatching(snapshotted, [snapshotted, visible], 5, 5)
+    expect(v).toMatchObject({ invariant: 'logMatching', index: 2, nodes: [1, 0] })
+    expect(v?.message).toBe(
+      'S2 agrees with the committed entries on term 1 at index 2, which S1 holds inside its snapshot, but differs at index 2.',
+    )
+    // The same log with the right entry at index 2 is fine, as is the plain case with no snapshot.
+    const fine = node(2, 3, [e(1, 'a'), e(1, 'b'), e(3, 'c')])
+    expect(committedOracle().checkLogMatching(snapshotted, [snapshotted, fine], 5, 5)).toEqual([])
+    const plainA = node(3, 3, [e(1, 'a'), e(1, 'b'), e(2, 'c')])
+    expect(committedOracle().checkLogMatching(plainA, [plainA, fine], 5, 5)).toEqual([])
+  })
+
   it('Log Matching compares two snapshots that end at the same index by digest', () => {
     const oracle = new Oracle()
     const a = withSnap(0, 2, snap(LOG.slice(0, 2)))
