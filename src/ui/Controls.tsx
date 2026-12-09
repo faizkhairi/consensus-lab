@@ -93,7 +93,9 @@ export function Controls({ ctl }: Props) {
   const extensions = ctl.session.extensions ?? NO_EXTENSIONS
 
   // An extension changes how servers behave from the first event, so switching
-  // one restarts the current seed and fault schedule from t = 0.
+  // one restarts the current seed and fault schedule from t = 0. Recorded operator
+  // actions are cleared on purpose: each is keyed on an event count, and the same
+  // count is a different moment once the extension changes how many events a run has.
   const toggleExtension = (name: ExtensionName) => {
     const wasPlaying = ctl.playing
     const { extensions: _previous, ...session } = ctl.session
@@ -216,20 +218,23 @@ export function Controls({ ctl }: Props) {
             <div key={name} className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-semibold text-slate-100">{info.title}</h3>
-                <p className="mt-1 text-xs text-slate-400">{info.summary}</p>
+                <p id={`extension-${name}-summary`} className="mt-1 text-xs text-slate-400">
+                  {info.summary}
+                </p>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={checked}
                 aria-label={info.title}
+                aria-describedby={`extension-${name}-summary`}
                 onClick={() => toggleExtension(name)}
-                className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 ${
                   checked ? 'border-emerald-400 bg-emerald-500/40' : 'border-slate-600 bg-slate-800'
                 }`}
               >
                 <span
-                  className={`absolute left-0 top-0.5 h-4 w-4 rounded-full bg-slate-100 transition-transform ${
+                  className={`absolute left-0 top-0.5 h-4 w-4 rounded-full bg-slate-100 transition-transform motion-reduce:transition-none ${
                     checked ? 'translate-x-6' : 'translate-x-1'
                   }`}
                 />
@@ -237,7 +242,9 @@ export function Controls({ ctl }: Props) {
             </div>
           )
         })}
-        <p className="text-xs text-slate-400">Switching one restarts this seed from t = 0.</p>
+        <p className="text-xs text-slate-400">
+          Switching one restarts this seed from t = 0 and clears your recorded actions.
+        </p>
       </fieldset>
 
       <fieldset className="flex flex-col gap-2">

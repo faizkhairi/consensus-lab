@@ -64,6 +64,12 @@ test('PreVote switches on from Controls, reaches the fuzzer and survives a share
   const cluster = page.getByRole('region', { name: 'Cluster' })
   const toggle = page.getByRole('switch', { name: 'PreVote' })
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(toggle).toHaveAccessibleDescription(
+    /rejoining after a partition cannot depose a healthy leader/,
+  )
+  await expect(
+    page.getByText('Switching one restarts this seed from t = 0 and clears your recorded actions.'),
+  ).toBeVisible()
   await expect(cluster.getByText('Pre-vote granted')).toHaveCount(0)
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
