@@ -85,6 +85,14 @@ describe('session', () => {
     expect(decodeRun(encodeJson({ ...old, x: ['preVote'] }))?.session.extensions).toEqual(preVote)
     const both = { ...NO_EXTENSIONS, preVote: true, checkQuorum: true }
     expect(decodeRun(encodeJson({ ...old, x: ['checkQuorum', 'preVote'] }))?.session.extensions).toEqual(both)
+    const all = { preVote: true, checkQuorum: true, snapshots: true }
+    expect(
+      decodeRun(encodeJson({ ...old, x: ['snapshots', 'checkQuorum', 'preVote'] }))?.session.extensions,
+    ).toEqual(all)
+    expect(sessionConfig({ ...session, extensions: all }).raft).toMatchObject({
+      snapshots: true,
+      snapshotThreshold: 3,
+    })
     expect(
       decodeRun(encodeRun({ session: { ...session, extensions: both }, time: 0 }))?.session.extensions,
     ).toEqual(both)

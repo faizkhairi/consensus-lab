@@ -100,6 +100,8 @@ describe('fuzz: extensions in a case', () => {
 // PreVote suppresses most failed elections, and the Figure 8 schedule behind
 // commitPriorTerm needs a run of them, so its first hit moves from seed 77 to 9303
 // (1276 with CheckQuorum as well). CheckQuorum alone leaves every first hit in place.
+// Snapshots alone move commitPriorTerm from 77 to 2319 and forgetVoteOnRestart from 213 to
+// 198; with all three on, commitPriorTerm is found at 569.
 interface ExtensionFuzz {
   readonly budget: Partial<Record<BugName, number>>
   readonly pinned: Partial<Record<BugName, number>>
@@ -112,6 +114,14 @@ const EXTENSION_FUZZ: Record<string, ExtensionFuzz> = {
   'PreVote and CheckQuorum': {
     budget: { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 },
     pinned: firstHits('PreVote and CheckQuorum'),
+  },
+  Snapshots: {
+    budget: { forgetVoteOnRestart: 600, skipUpToDateCheck: 50 },
+    pinned: firstHits('Snapshots'),
+  },
+  'All three': {
+    budget: { commitPriorTerm: 1000, forgetVoteOnRestart: 600, skipUpToDateCheck: 50 },
+    pinned: {},
   },
 }
 
@@ -198,6 +208,17 @@ describe('fuzz: what each hunt can be expected to reach', () => {
       }
     }
     expect(huntOutlook(NO_EXTENSIONS, 'commitPriorTerm', 1000, [])).toEqual({ kind: 'fine' })
+  })
+
+  it('calls the pairs of extensions without a measured row unmeasured, whatever the bug', () => {
+    const unmeasured = [
+      { ...NO_EXTENSIONS, preVote: true, snapshots: true },
+      { ...NO_EXTENSIONS, checkQuorum: true, snapshots: true },
+    ]
+    for (const flags of unmeasured) {
+      expect(reachFor(flags)).toBeUndefined()
+      for (const bug of BUG_NAMES) expect(huntOutlook(flags, bug, 20000)).toEqual({ kind: 'unmeasured' })
+    }
   })
 
   it('has every recorded first hit find its bug at that seed and miss it at the seed just before, and are not also in the within list', () => {

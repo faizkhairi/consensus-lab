@@ -21,6 +21,8 @@ export const APPEND_ENTRIES_COLOR = '#7dd3fc'
 export const APPEND_REPLY_COLOR = '#bae6fd'
 export const PRE_VOTE_COLOR = '#c4b5fd'
 export const PRE_VOTE_REPLY_COLOR = '#ddd6fe'
+export const SNAPSHOT_COLOR = '#bef264'
+export const SNAPSHOT_REPLY_COLOR = '#d9f99d'
 
 export const PARTITION_CUT_COLOR = '#f43f5e'
 export const VIOLATION_RING_COLOR = '#ef4444'
@@ -47,6 +49,7 @@ export const TRACE_COLOR: Record<string, string> = {
   write: 'text-slate-400',
   writeRejected: 'text-rose-300',
   commit: 'text-slate-400',
+  snapshot: 'text-lime-300',
   stepDown: 'text-slate-400',
   violation: 'text-red-400',
   bugs: 'text-fuchsia-300',

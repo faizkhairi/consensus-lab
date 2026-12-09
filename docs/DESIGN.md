@@ -39,9 +39,9 @@ Implemented:
 - a no-op entry appended when a leader is elected, so entries from earlier terms become committable promptly;
 - persistence: `currentTerm`, `votedFor` and the log survive a crash; everything else is volatile.
 
-Optional, off by default: PreVote and CheckQuorum (section 9).
+Optional, off by default: PreVote, CheckQuorum, and log compaction with snapshots (section 9).
 
-Not implemented (see the README roadmap): membership changes, log compaction and snapshots, leader leases, client sessions and linearizable reads.
+Not implemented (see the README roadmap): membership changes, leader leases, client sessions and linearizable reads.
 
 ## 3. The oracle
 
@@ -51,8 +51,8 @@ Not implemented (see the README roadmap): membership changes, log compaction and
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Election Safety      | a map from term to the node elected in it; a second node elected in the same term is a violation                                                   |
 | Leader Append-Only   | any log truncation performed while the node is leader                                                                                              |
-| Log Matching         | after every log change, the changed log is compared with every other log: if they hold the same term at some index, every earlier entry must match |
-| Leader Completeness  | when a node wins an election, its log (as it was at that moment, before the new no-op) must contain every entry ever committed                     |
+| Log Matching         | after every log change, the changed log is compared with every other log: if they hold the same term at some index, every earlier entry must match. With snapshots on, a compacted prefix is compared by digest (section 9) |
+| Leader Completeness  | when a node wins an election, its log (as it was at that moment, before the new no-op) must contain every entry ever committed, counting its snapshot as the entries it replaced |
 | State Machine Safety | a global record of committed entries by index; committing a different entry at a known index is a violation                                        |
 
 The oracle reports each invariant once and records the virtual time and event index, so the UI can jump straight to the moment it broke.
@@ -190,3 +190,49 @@ The window is not aligned with the cut: a partition that starts part way through
 The thesis pairs CheckQuorum with servers ignoring RequestVote while they still hear from a leader (section 4.2.3). That rule is not modelled separately here; PreVote's leader-contact check covers the same ground for pre-votes.
 
 CheckQuorum on its own leaves every bug's first failing seed in the table above unchanged (77, 213 and 1), though it changes about half of the first 300 correct-mode runs. With PreVote as well, `commitPriorTerm` first fails at seed 1,276, `forgetVoteOnRestart` at 164 and `skipUpToDateCheck` at 1.
+
+### Log compaction and snapshots
+
+Raft paper section 7 and thesis chapter 5. Without compaction a log grows forever, and a server that restarts has to replay all of it. With `snapshots` on, each server replaces a committed prefix of its log with a snapshot, and a leader that has discarded entries a follower still needs sends the snapshot instead.
+
+The simulated state machine is the ordered list of applied commands, so a snapshot holds a digest of that list rather than the list itself: `{ lastIncludedIndex, lastIncludedTerm, digest }`, where the digest is FNV-1a over `term:cmd;` for each entry in order (`src/sim/snapshot.ts`). Two servers that applied the same entries hold the same digest. The snapshot is persistent state, like the log, and survives a crash; a restarted server sets its commit index to the snapshot's last index.
+
+A node keeps `entries`, the entries after its snapshot, and every index lookup goes through the snapshot base. Asking for the term of an index below the base throws, so any code path that would read a compacted entry fails loudly instead of reading the wrong slot.
+
+**Taking a snapshot.** Every server compacts independently. When it is about to raise its commit index and at least `snapshotThreshold` committed entries sit in its log (8 in the interactive profile, 3 when fuzzing), it first compacts everything committed before this step, then commits. Compacting only the earlier commits keeps the newly committed entries in the log until the oracle has seen them.
+
+**InstallSnapshot.** When a follower's `nextIndex` falls at or below the leader's snapshot, the leader sends `InstallSnapshot` with the whole snapshot in one message (real systems send it in chunks). The receiver handles the term and leader contact exactly as for AppendEntries, then:
+
+- a snapshot at or below its commit index is old news, whether a duplicate or delayed: nothing changes, and the reply confirms the snapshot's last index;
+- otherwise, if its log holds an entry at the snapshot's last index with the same term, it keeps the entries after it; if not, it discards its whole log;
+- it adopts the snapshot, commits through its last index, and replies with that index.
+
+The leader treats the reply like a successful AppendEntries reply: it raises `matchIndex` and `nextIndex`, advances its commit index, and sends the entries after the snapshot. Under CheckQuorum the reply counts as contact. The leader keeps at most one snapshot outstanding per peer: it remembers the last index it sent, does not repeat it on later client writes or replies, and resends only on the heartbeat tick, so a lost snapshot is recovered. Only the reply to the outstanding snapshot clears it.
+
+**AppendEntries below a snapshot.** A follower can receive AppendEntries whose `prevLogIndex` lies inside its own snapshot, for example when the leader has not yet heard about an install. Everything up to the snapshot is committed and, by Leader Completeness, also in the leader's log, so the follower drops the entries at or below its snapshot. If nothing remains it replies success at its snapshot index. Otherwise the last dropped entry supplies the leader's term at the snapshot index, and the usual consistency check runs from there. The fast-backtracking walk that skips over a conflicting term stops just above the snapshot.
+
+**The oracle with snapshots.** A snapshot hides individual entries, so each check compares what it can still see, and compares compacted prefixes by digest. The oracle keeps a digest of every committed prefix. It builds them on demand, extending the list the first time a snapshot at a higher index is checked.
+
+- A new snapshot, taken or installed, and the snapshot a server reloads when it restarts, must cover only committed entries, and its digest and last term must match the committed prefix. Anything else is a State Machine Safety violation: the server applied something that was never committed there.
+- A commit checks the entries above the snapshot one by one, as before; the snapshot part was already checked.
+- Leader Completeness checks the new leader's snapshot against the committed prefix, then the entries above it.
+- Log Matching compares two servers above the higher of their two snapshots, entry by entry. When the two logs agree on a term at some index at or above that point, the digests at that point must also match. When one log ends below the other's snapshot there is no entry to compare in place, so the shorter log is checked against the committed entries in the same way as in the next case. When the two logs differ in term at that point, the server without the higher snapshot still shows the entries below it, so they are compared with the committed entries: the highest index below the snapshot where it agrees on term with what was committed must be preceded only by committed entries.
+
+With no snapshot the base is 0 and every check runs exactly as before. `tests/invariants.test.ts` holds positive controls for each case: a snapshot whose digest or last term is wrong, one that reaches past the committed entries, a leader with a forged snapshot, two logs that agree above their snapshots but differ inside them, two logs whose terms differ at the higher snapshot but whose entries below it disagree with what was committed, and a log that ends below the other's snapshot with such an entry.
+
+`tests/cluster.test.ts` crashes a follower, commits 20 writes, and restarts it. The leader has compacted past the follower's log, so the follower catches up from an InstallSnapshot and ends with the same state machine as everyone else. With snapshots off it catches up through AppendEntries and nothing is compacted. Another test tampers with one server's snapshot digest, and the oracle reports a Log Matching violation while that server is still crashed, before any restart, and a State Machine Safety violation when the tampered snapshot is reloaded at the restart.
+
+Snapshot bugs are pinned by `tests/snapshot-bugs.test.ts`. It plants each bug into every node (by replacing one method on the live instances, not through the `BugFlags` of section 4, because those are hunted with every extension off, where a snapshot bug could never fire), runs the seeded fuzzer with snapshots on, and requires the oracle to report it. A digest that is wrong, a last term that is wrong, and a snapshot that reaches past the commit index each fail State Machine Safety at seed 1. Keeping a log suffix that conflicts with an installed snapshot fails Log Matching at seed 16. The same hundred seeds with no planted bug report nothing. `tests/cluster.test.ts` also tampers with a persisted snapshot and checks that the oracle reports it at the restart itself. A stale InstallSnapshot that drops committed entries from a follower is not reachable by the fuzzer, because it does harm only through an unlucky later election; a unit test in `tests/raft.test.ts` pins the correct behaviour instead.
+
+In fuzz runs with snapshots on, followers install a snapshot in 296 of the first 300 seeds. Effect on the fuzzer, measured the same way as the PreVote table:
+
+| Mode                  | Snapshots only | PreVote, CheckQuorum and snapshots |
+| --------------------- | -------------- | ---------------------------------- |
+| correct (no bugs)     | none           | none                               |
+| `commitPriorTerm`     | 2,319          | 569                                |
+| `forgetVoteOnRestart` | 198            | 67                                 |
+| `skipUpToDateCheck`   | 1              | 1                                  |
+
+A leader sends a follower that needs compacted entries one InstallSnapshot at a time: further writes and replies do not repeat it while it is unanswered, and only the heartbeat tick resends, so a lost snapshot is recovered. With fewer redundant messages the fuzzer reaches different schedules, which is why the first failing seeds above differ from earlier runs that sent a snapshot with every write.
+
+A follower that replies to an AppendEntries that lies wholly inside its snapshot says it matches the leader up to the snapshot, without comparing logs. That is sound only because every leader holds the committed entries (Leader Completeness); with an injected bug that breaks it, first-hit seeds can shift with snapshots on.

@@ -12,6 +12,8 @@ import {
   PRE_VOTE_REPLY_COLOR,
   ROLE_COLOR,
   ROLE_COLOR_CRASHED,
+  SNAPSHOT_COLOR,
+  SNAPSHOT_REPLY_COLOR,
   VIOLATION_RING_COLOR,
   VOTE_DENIED_COLOR,
   VOTE_GRANTED_COLOR,
@@ -62,6 +64,10 @@ function messageStyle(msg: Message): MessageStyle {
       return { color: PRE_VOTE_COLOR, radius: 4 }
     case 'PreVoteReply':
       return { color: msg.granted ? PRE_VOTE_REPLY_COLOR : VOTE_DENIED_COLOR, radius: 3 }
+    case 'InstallSnapshot':
+      return { color: SNAPSHOT_COLOR, radius: 7 }
+    case 'InstallSnapshotReply':
+      return { color: SNAPSHOT_REPLY_COLOR, radius: 3 }
   }
 }
 
@@ -79,6 +85,7 @@ export function ClusterView({ ctl }: Props) {
   const violation = cluster.violation
   const violationNodes = new Set(violation?.nodes ?? [])
   const preVote = ctl.session.extensions?.preVote === true
+  const snapshots = ctl.session.extensions?.snapshots === true
 
   const clusterLabel = [
     `Cluster of ${count} servers.`,
@@ -419,6 +426,24 @@ export function ClusterView({ ctl }: Props) {
           />
           Append reply
         </li>
+        {snapshots && (
+          <>
+            <li className="flex items-center gap-1.5">
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: SNAPSHOT_COLOR }}
+              />
+              InstallSnapshot
+            </li>
+            <li className="flex items-center gap-1.5">
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: SNAPSHOT_REPLY_COLOR }}
+              />
+              Snapshot reply
+            </li>
+          </>
+        )}
       </ul>
     </section>
   )

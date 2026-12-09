@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { type Effect, RaftNode } from '../src/sim/raft'
 import { Rng } from '../src/sim/rng'
 import { onlyBug } from '../src/sim/scenarios'
+import { EMPTY_SNAPSHOT, extendDigest } from '../src/sim/snapshot'
 import {
   type AppendEntries,
   type AppendEntriesReply,
   type BugFlags,
+  type InstallSnapshot,
+  type InstallSnapshotReply,
   type LogEntry,
   type Message,
   NO_BUGS,
@@ -97,7 +100,7 @@ describe('RaftNode: elections', () => {
 
   it('becomes a candidate on timeout: new term, votes for itself, asks every peer', () => {
     const node = makeNode()
-    node.log = [{ term: 1, cmd: 'a' }]
+    node.entries = [{ term: 1, cmd: 'a' }]
     node.currentTerm = 1
     const effects = node.onElectionTimeout(100)
     expect(node.role).toBe('candidate')
@@ -117,7 +120,7 @@ describe('RaftNode: elections', () => {
     expect(node.role).toBe('candidate')
     const effects = node.onMessage(2, vote(1), 0)
     expect(node.role).toBe('leader')
-    expect(node.log).toEqual([{ term: 1, cmd: 'noop' }])
+    expect(node.entries).toEqual([{ term: 1, cmd: 'noop' }])
     expect(effects).toContainEqual({ kind: 'becameLeader', logLength: 0 })
     expect(effects).toContainEqual({ kind: 'electionTimer', at: null })
     expect(effects).toContainEqual({ kind: 'heartbeatTimer', at: 50 })
@@ -157,7 +160,7 @@ describe('RaftNode: elections', () => {
   it('only votes for candidates whose log is at least as up to date (5.4.1)', () => {
     const voter = () => {
       const node = makeNode(4)
-      node.log = [
+      node.entries = [
         { term: 1, cmd: 'a' },
         { term: 1, cmd: 'b' },
         { term: 2, cmd: 'c' },
@@ -206,13 +209,13 @@ describe('RaftNode: persistence across restarts', () => {
   it('keeps term, vote and log, and forgets volatile state', () => {
     const node = makeNode(4)
     node.onMessage(0, requestVote(3, 0), 0)
-    node.log = [{ term: 3, cmd: 'x' }]
+    node.entries = [{ term: 3, cmd: 'x' }]
     node.commitIndex = 1
     node.crash()
     expect(node.alive).toBe(false)
     node.restart(100)
     expect(node).toMatchObject({ alive: true, role: 'follower', currentTerm: 3, votedFor: 0, commitIndex: 0 })
-    expect(node.log).toEqual([{ term: 3, cmd: 'x' }])
+    expect(node.entries).toEqual([{ term: 3, cmd: 'x' }])
     expect(granted(node.onMessage(1, requestVote(3, 1), 101))).toBe(false)
   })
 
@@ -236,14 +239,14 @@ describe('RaftNode: AppendEntries on a follower', () => {
 
   it('asks the leader to back up when its log is too short', () => {
     const node = makeNode(4)
-    node.log = [{ term: 1, cmd: 'a' }]
+    node.entries = [{ term: 1, cmd: 'a' }]
     const reply = only(node.onMessage(1, append(1, 5, 1, []), 0), 'AppendEntriesReply')[0]
     expect(reply).toMatchObject({ success: false, conflictIndex: 2 })
   })
 
   it('skips back over a whole conflicting term (fast backtracking)', () => {
     const node = makeNode(4)
-    node.log = [
+    node.entries = [
       { term: 1, cmd: 'a' },
       { term: 2, cmd: 'b' },
       { term: 2, cmd: 'c' },
@@ -261,19 +264,19 @@ describe('RaftNode: AppendEntries on a follower', () => {
       { term: 1, cmd: 'b' },
     ]
     const first = node.onMessage(1, append(1, 0, 0, entries, 1), 0)
-    expect(node.log).toEqual(entries)
+    expect(node.entries).toEqual(entries)
     expect(first).toContainEqual({ kind: 'logAppended', from: 1 })
     expect(first).toContainEqual({ kind: 'commit', from: 0, to: 1 })
     expect(only(first, 'AppendEntriesReply')[0]).toMatchObject({ success: true, matchIndex: 2 })
 
     const again = node.onMessage(1, append(1, 0, 0, entries, 1), 1)
-    expect(node.log).toEqual(entries)
+    expect(node.entries).toEqual(entries)
     expect(again.some((e) => e.kind === 'logAppended' || e.kind === 'logTruncated')).toBe(false)
   })
 
   it('never commits past the entries this message has verified', () => {
     const node = makeNode(4)
-    node.log = [
+    node.entries = [
       { term: 1, cmd: 'a' },
       { term: 1, cmd: 'stale-1' },
       { term: 1, cmd: 'stale-2' },
@@ -284,14 +287,14 @@ describe('RaftNode: AppendEntries on a follower', () => {
 
   it('truncates a conflicting suffix and replaces it', () => {
     const node = makeNode(4)
-    node.log = [
+    node.entries = [
       { term: 1, cmd: 'a' },
       { term: 2, cmd: 'lost' },
       { term: 2, cmd: 'lost-too' },
     ]
     node.currentTerm = 2
     const effects = node.onMessage(1, append(3, 1, 1, [{ term: 3, cmd: 'b' }]), 0)
-    expect(node.log).toEqual([
+    expect(node.entries).toEqual([
       { term: 1, cmd: 'a' },
       { term: 3, cmd: 'b' },
     ])
@@ -302,7 +305,7 @@ describe('RaftNode: AppendEntries on a follower', () => {
     // Only reachable once election safety is broken, but it is why Leader
     // Append-Only holds: truncation always happens as a follower.
     const node = makeNode(0)
-    node.log = [{ term: 1, cmd: 'a' }]
+    node.entries = [{ term: 1, cmd: 'a' }]
     node.currentTerm = 1
     elect(node)
     expect(node.role).toBe('leader')
@@ -320,7 +323,7 @@ describe('RaftNode: AppendEntries on a follower', () => {
     expect(effects[truncated]).toEqual({ kind: 'logTruncated', from: 2, role: 'follower' })
     expect(steppedDown).toBeLessThan(truncated)
     expect(node.role).toBe('follower')
-    expect(node.log.map((e) => e.cmd)).toEqual(['a', 'b', 'c'])
+    expect(node.entries.map((e) => e.cmd)).toEqual(['a', 'b', 'c'])
   })
 
   it('makes a candidate of the same term step down', () => {
@@ -338,7 +341,7 @@ describe('RaftNode: replication and commit on the leader', () => {
     const node = makeNode()
     elect(node)
     expect(node.onClientRequest('w1')).not.toBeNull()
-    expect(node.log.map((e) => e.cmd)).toEqual(['noop', 'w1'])
+    expect(node.entries.map((e) => e.cmd)).toEqual(['noop', 'w1'])
     expect(node.commitIndex).toBe(0)
     node.onMessage(1, ok(1, 2), 10)
     expect(node.commitIndex).toBe(0)
@@ -358,7 +361,7 @@ describe('RaftNode: replication and commit on the leader', () => {
 
   it('backs nextIndex up to the conflict hint and resends', () => {
     const node = makeNode()
-    node.log = [
+    node.entries = [
       { term: 1, cmd: 'a' },
       { term: 1, cmd: 'b' },
       { term: 1, cmd: 'c' },
@@ -390,7 +393,7 @@ describe('RaftNode: replication and commit on the leader', () => {
   it('does not commit an earlier-term entry by counting replicas (5.4.2)', () => {
     const setup = (bugs: BugFlags) => {
       const node = makeNode(0, bugs)
-      node.log = [{ term: 2, cmd: 'old' }]
+      node.entries = [{ term: 2, cmd: 'old' }]
       node.currentTerm = 2
       elect(node) // term 3, no-op at index 2
       node.onMessage(1, ok(3, 1), 10)
@@ -506,20 +509,20 @@ describe('RaftNode: PreVote (thesis 9.6)', () => {
 
     // The same request, to a follower with the same log and no recent leader contact, is granted.
     const follower = preNode(0)
-    follower.log = [{ term: 1, cmd: 'a' }]
+    follower.entries = [{ term: 1, cmd: 'a' }]
     follower.currentTerm = 1
     expect(preGranted(follower.onMessage(3, preVote(2, 3, 1, 1), 10_000))).toBe(true)
   })
 
   it('denies a stale log and a prospective term that is not ahead', () => {
     const voter = preNode(4)
-    voter.log = [{ term: 2, cmd: 'a' }]
+    voter.entries = [{ term: 2, cmd: 'a' }]
     voter.currentTerm = 2
     expect(preGranted(voter.onMessage(0, preVote(3, 0, 5, 1), 0))).toBe(false) // older last term
     expect(preGranted(voter.onMessage(0, preVote(2, 0, 1, 2), 0))).toBe(false) // term not ahead
     expect(preGranted(voter.onMessage(0, preVote(3, 0, 1, 2), 0))).toBe(true)
     const buggy = preNode(4, onlyBug('skipUpToDateCheck'))
-    buggy.log = [{ term: 2, cmd: 'a' }]
+    buggy.entries = [{ term: 2, cmd: 'a' }]
     expect(preGranted(buggy.onMessage(0, preVote(3, 0, 0, 0), 0))).toBe(true)
   })
 
@@ -585,7 +588,7 @@ describe('RaftNode: PreVote (thesis 9.6)', () => {
   it('stays a pre-candidate when it refuses the vote', () => {
     const node = preNode()
     node.currentTerm = 2
-    node.log = [{ term: 2, cmd: 'a' }]
+    node.entries = [{ term: 2, cmd: 'a' }]
     node.onElectionTimeout(0)
     const effects = node.onMessage(3, requestVote(2, 3, 0, 0), 5) // its log is behind ours
     expect(granted(effects)).toBe(false)
@@ -745,5 +748,300 @@ describe('RaftNode: CheckQuorum (thesis 6.2)', () => {
     beat(node, WINDOW)
     expect(node.role).toBe('follower')
     expect(node.votes.size).toBe(0)
+  })
+})
+
+describe('RaftNode: log compaction and InstallSnapshot (paper section 7)', () => {
+  const SNAP: RaftConfig = { ...CONFIG, snapshots: true, snapshotThreshold: 3 }
+  const e = (term: number, cmd: string): LogEntry => ({ term, cmd })
+  const digestOf = (entries: LogEntry[]) => extendDigest(EMPTY_SNAPSHOT.digest, entries)
+  const install = (term: number, lastIncludedIndex: number, lastIncludedTerm: number, entries: LogEntry[]) =>
+    ({
+      type: 'InstallSnapshot',
+      term,
+      leaderId: 1,
+      lastIncludedIndex,
+      lastIncludedTerm,
+      digest: digestOf(entries),
+    }) satisfies InstallSnapshot
+  const installed = (term: number, matchIndex: number): InstallSnapshotReply => ({
+    type: 'InstallSnapshotReply',
+    term,
+    matchIndex,
+  })
+
+  /** A term-1 leader that committed noop and w1..w3 (index 4), then w4 and w5 (index 6). */
+  function compactedLeader(config: RaftConfig = SNAP): { node: RaftNode; effects: Effect[] } {
+    const node = makeNode(0, NO_BUGS, config)
+    elect(node)
+    for (const cmd of ['w1', 'w2', 'w3']) node.onClientRequest(cmd)
+    node.onMessage(1, ok(1, 4), 0)
+    node.onMessage(2, ok(1, 4), 0)
+    node.onClientRequest('w4')
+    node.onClientRequest('w5')
+    node.onMessage(1, ok(1, 6), 0)
+    return { node, effects: node.onMessage(2, ok(1, 6), 0) }
+  }
+
+  it('compacts what was already committed once the threshold is reached, before the new commit', () => {
+    const { node, effects } = compactedLeader()
+    expect(node.snapshot).toEqual({
+      lastIncludedIndex: 4,
+      lastIncludedTerm: 1,
+      digest: digestOf([e(1, 'noop'), e(1, 'w1'), e(1, 'w2'), e(1, 'w3')]),
+    })
+    expect(node.entries.map((x) => x.cmd)).toEqual(['w4', 'w5'])
+    expect(node.commitIndex).toBe(6)
+    expect(node.lastLogIndex).toBe(6)
+    expect(node.lastLogTerm).toBe(1)
+    expect(node.entryAt(5)).toEqual(e(1, 'w4'))
+    expect(node.entryAt(4)).toBeUndefined()
+    expect(node.termAt(4)).toBe(1)
+    expect(() => node.termAt(3)).toThrow('compacted')
+    const kinds = effects.map((x) => x.kind)
+    expect(kinds.indexOf('snapshot')).toBeLessThan(kinds.indexOf('commit'))
+    expect(effects).toContainEqual({ kind: 'snapshot', installed: false })
+    expect(effects).toContainEqual({ kind: 'commit', from: 4, to: 6 })
+  })
+
+  it('is off by default: committed entries stay in the log', () => {
+    const { node, effects } = compactedLeader(CONFIG)
+    expect(node.snapshot).toBe(EMPTY_SNAPSHOT)
+    expect(node.entries).toHaveLength(6)
+    expect(effects.some((x) => x.kind === 'snapshot')).toBe(false)
+  })
+
+  it('sends its snapshot to a follower that needs compacted entries, and entries to the rest', () => {
+    const { node } = compactedLeader()
+    const effects = node.onHeartbeatTimeout(50)
+    const sent = effects.flatMap((x) => (x.kind === 'send' ? [[x.to, x.msg.type]] : []))
+    expect(sent).toEqual([
+      [1, 'AppendEntries'],
+      [2, 'AppendEntries'],
+      [3, 'InstallSnapshot'],
+      [4, 'InstallSnapshot'],
+    ])
+    expect(only(effects, 'InstallSnapshot')[0]).toEqual({
+      type: 'InstallSnapshot',
+      term: 1,
+      leaderId: 0,
+      ...node.snapshot,
+    })
+    expect(only(effects, 'AppendEntries')[0]).toMatchObject({ prevLogIndex: 6, prevLogTerm: 1, entries: [] })
+  })
+
+  it('advances a follower on a snapshot reply and sends it the entries after the snapshot, once', () => {
+    const { node } = compactedLeader()
+    const effects = node.onMessage(3, installed(1, 4), 60)
+    expect(node.matchIndex[3]).toBe(4)
+    expect(node.nextIndex[3]).toBe(5)
+    expect(only(effects, 'AppendEntries')[0]).toMatchObject({
+      prevLogIndex: 4,
+      prevLogTerm: 1,
+      entries: [e(1, 'w4'), e(1, 'w5')],
+    })
+    expect(node.onMessage(3, installed(1, 4), 61)).toEqual([])
+    expect(node.onMessage(4, installed(0, 4), 61)).toEqual([])
+    expect(node.matchIndex[4]).toBe(0)
+  })
+
+  it('treats a threshold of 0 as 1: it never emits a snapshot that covers nothing new', () => {
+    const node = makeNode(0, NO_BUGS, { ...SNAP, snapshotThreshold: 0 })
+    elect(node)
+    node.onClientRequest('w1')
+    const first = [...node.onMessage(1, ok(1, 2), 0), ...node.onMessage(2, ok(1, 2), 0)]
+    // Nothing was committed before this commit, so there is nothing to compact yet.
+    expect(first.some((x) => x.kind === 'snapshot')).toBe(false)
+    expect(node.snapshot).toBe(EMPTY_SNAPSHOT)
+    node.onClientRequest('w2')
+    const second = [...node.onMessage(1, ok(1, 3), 0), ...node.onMessage(2, ok(1, 3), 0)]
+    expect(second.filter((x) => x.kind === 'snapshot')).toHaveLength(1)
+    expect(node.snapshot.lastIncludedIndex).toBe(2)
+  })
+
+  it('with a threshold of 0, a follower that just installed a snapshot does not compact an empty range on its next commit', () => {
+    const node = makeNode(2, NO_BUGS, { ...SNAP, snapshotThreshold: 0 })
+    node.currentTerm = 2
+    const log = [e(1, 'a'), e(1, 'b'), e(2, 'c')]
+    node.onMessage(1, install(2, 3, 2, log), 0)
+    // Its commit index now equals its snapshot index. The next commit would compact nothing.
+    expect(node.commitIndex).toBe(3)
+    const effects = node.onMessage(1, append(2, 3, 2, [e(2, 'd')], 4), 10)
+    expect(node.commitIndex).toBe(4)
+    expect(effects.some((x) => x.kind === 'snapshot')).toBe(false)
+    expect(node.snapshot.lastIncludedIndex).toBe(3)
+  })
+
+  it('sends a lagging follower one snapshot per writes, and resends only on the heartbeat tick', () => {
+    const { node } = compactedLeader()
+    const snapshotsTo = (effects: Effect[]) =>
+      effects.flatMap((x) => (x.kind === 'send' && x.msg.type === 'InstallSnapshot' ? [x.to] : []))
+    expect(snapshotsTo(node.onClientRequest('w6') as Effect[])).toEqual([3, 4])
+    // Still outstanding for the same snapshot: more writes do not repeat it.
+    expect(snapshotsTo(node.onClientRequest('w7') as Effect[])).toEqual([])
+    // A lost snapshot is recovered on the heartbeat tick.
+    expect(snapshotsTo(node.onHeartbeatTimeout(50))).toEqual([3, 4])
+    // Once S4 answers, it is fed entries; S5 still has its snapshot outstanding.
+    const reply = node.onMessage(3, installed(1, 4), 60)
+    expect(snapshotsTo(reply)).toEqual([])
+    expect(only(reply, 'AppendEntries')).toHaveLength(1)
+    expect(snapshotsTo(node.onClientRequest('w8') as Effect[])).toEqual([])
+  })
+
+  it('does not resend the newer snapshot when a late reply to the older one arrives', () => {
+    const { node } = compactedLeader()
+    node.onClientRequest('w6')
+    for (const cmd of ['w7', 'w8', 'w9']) node.onClientRequest(cmd)
+    node.onMessage(1, ok(1, 10), 0)
+    node.onMessage(2, ok(1, 10), 0)
+    for (const cmd of ['w10', 'w11', 'w12', 'w13']) node.onClientRequest(cmd)
+    node.onMessage(1, ok(1, 14), 0)
+    node.onMessage(2, ok(1, 14), 0)
+    expect(node.snapshot.lastIncludedIndex).toBe(10)
+    // The snapshot through index 10 is now outstanding for S4; the one through index 4 was answered late.
+    const sent = node.onClientRequest('w14') as Effect[]
+    expect(sent.some((x) => x.kind === 'send' && x.to === 3 && x.msg.type === 'InstallSnapshot')).toBe(true)
+    const late = node.onMessage(3, installed(1, 4), 60)
+    expect(late.some((x) => x.kind === 'send' && x.msg.type === 'InstallSnapshot')).toBe(false)
+    // The reply to the outstanding snapshot clears it, and the follower is fed entries.
+    const answered = node.onMessage(3, installed(1, 10), 61)
+    expect(only(answered, 'AppendEntries')).toHaveLength(1)
+    expect(only(answered, 'InstallSnapshot')).toHaveLength(0)
+  })
+
+  it('sends a newer snapshot to a lagging follower at once, even with an older one outstanding', () => {
+    const { node } = compactedLeader()
+    node.onClientRequest('w6')
+    for (const cmd of ['w7', 'w8', 'w9']) node.onClientRequest(cmd)
+    node.onMessage(1, ok(1, 10), 0)
+    node.onMessage(2, ok(1, 10), 0)
+    for (const cmd of ['w10', 'w11', 'w12', 'w13']) node.onClientRequest(cmd)
+    node.onMessage(1, ok(1, 14), 0)
+    node.onMessage(2, ok(1, 14), 0)
+    expect(node.snapshot.lastIncludedIndex).toBe(10)
+    const effects = node.onClientRequest('w14') as Effect[]
+    const toS4 = effects.flatMap((x) =>
+      x.kind === 'send' && x.to === 3 && x.msg.type === 'InstallSnapshot' ? [x.msg.lastIncludedIndex] : [],
+    )
+    expect(toS4).toEqual([node.snapshot.lastIncludedIndex])
+  })
+
+  it('counts a snapshot reply as contact for CheckQuorum', () => {
+    const { node } = compactedLeader({ ...SNAP, checkQuorum: true })
+    node.heardFrom.clear()
+    node.onMessage(3, installed(1, 4), 60)
+    expect([...node.heardFrom]).toEqual([3])
+  })
+
+  it('installs a newer snapshot over a short log, commits it and follows the sender', () => {
+    const node = makeNode(2, NO_BUGS, SNAP)
+    node.currentTerm = 2
+    node.entries = [e(1, 'a')]
+    node.commitIndex = 1
+    const log = [e(1, 'a'), e(1, 'b'), e(2, 'c')]
+    const effects = node.onMessage(1, install(2, 3, 2, log), 500)
+    expect(node.snapshot).toEqual({ lastIncludedIndex: 3, lastIncludedTerm: 2, digest: digestOf(log) })
+    expect(node.entries).toEqual([])
+    expect(node.commitIndex).toBe(3)
+    expect(node.lastLogIndex).toBe(3)
+    expect(node.leaderId).toBe(1)
+    expect(node.lastLeaderContact).toBe(500)
+    expect(effects).toContainEqual({ kind: 'snapshot', installed: true })
+    expect(effects).toContainEqual({ kind: 'commit', from: 1, to: 3 })
+    expect(effects.some((x) => x.kind === 'electionTimer' && x.at !== null)).toBe(true)
+    expect(only(effects, 'InstallSnapshotReply')).toEqual([installed(2, 3)])
+  })
+
+  it('keeps the entries after the snapshot when its log agrees at the last included index', () => {
+    const node = makeNode(2, NO_BUGS, SNAP)
+    node.currentTerm = 2
+    node.entries = [e(1, 'a'), e(2, 'b'), e(2, 'c'), e(2, 'd')]
+    node.onMessage(1, install(2, 2, 2, [e(1, 'a'), e(2, 'b')]), 0)
+    expect(node.entries).toEqual([e(2, 'c'), e(2, 'd')])
+    expect(node.lastLogIndex).toBe(4)
+    expect(node.commitIndex).toBe(2)
+  })
+
+  it('discards its whole log when it disagrees at the last included index', () => {
+    const node = makeNode(2, NO_BUGS, SNAP)
+    node.currentTerm = 3
+    node.entries = [e(1, 'a'), e(1, 'x'), e(1, 'y')]
+    node.onMessage(1, install(3, 2, 2, [e(1, 'a'), e(2, 'b')]), 0)
+    expect(node.entries).toEqual([])
+    expect(node.lastLogIndex).toBe(2)
+    expect(node.lastLogTerm).toBe(2)
+  })
+
+  it('treats a duplicate or stale snapshot as old news: nothing changes, the reply confirms it', () => {
+    const node = makeNode(2, NO_BUGS, SNAP)
+    node.currentTerm = 2
+    node.snapshot = { lastIncludedIndex: 2, lastIncludedTerm: 1, digest: digestOf([e(1, 'a'), e(1, 'b')]) }
+    node.entries = [e(2, 'c'), e(2, 'd')]
+    node.commitIndex = 4
+    for (const last of [2, 3, 4]) {
+      const effects = node.onMessage(1, install(2, last, 1, []), 0)
+      expect(effects.some((x) => x.kind === 'snapshot' || x.kind === 'commit')).toBe(false)
+      expect(only(effects, 'InstallSnapshotReply')).toEqual([installed(2, last)])
+    }
+    expect(node.snapshot.lastIncludedIndex).toBe(2)
+    expect(node.entries).toEqual([e(2, 'c'), e(2, 'd')])
+    expect(node.commitIndex).toBe(4)
+  })
+
+  it('rejects a snapshot from an old term, and a candidate of the same term yields to it', () => {
+    const node = makeNode(2, NO_BUGS, SNAP)
+    node.currentTerm = 3
+    const effects = node.onMessage(1, install(2, 2, 1, [e(1, 'a'), e(1, 'b')]), 0)
+    expect(only(effects, 'InstallSnapshotReply')).toEqual([installed(3, 0)])
+    expect(node.snapshot).toBe(EMPTY_SNAPSHOT)
+    expect(node.leaderId).toBeNull()
+
+    const candidate = makeNode(2, NO_BUGS, SNAP)
+    candidate.onElectionTimeout(0)
+    const yielded = candidate.onMessage(1, install(1, 1, 1, [e(1, 'noop')]), 10)
+    expect(candidate.role).toBe('follower')
+    expect(yielded).toContainEqual({ kind: 'steppedDown', from: 'candidate' })
+    expect(candidate.commitIndex).toBe(1)
+  })
+
+  it('answers AppendEntries that start inside its snapshot from the part above it', () => {
+    const node = makeNode(2, NO_BUGS, SNAP)
+    node.currentTerm = 2
+    node.snapshot = { lastIncludedIndex: 3, lastIncludedTerm: 1, digest: 0 }
+    node.commitIndex = 3
+
+    // Wholly covered by the snapshot: already have it.
+    const covered = node.onMessage(1, append(2, 1, 1, [e(1, 'b'), e(1, 'c')]), 0)
+    expect(only(covered, 'AppendEntriesReply')[0]).toMatchObject({ success: true, matchIndex: 3 })
+
+    // Straddling the snapshot: the entry at index 3 supplies the term to check against.
+    const straddle = node.onMessage(1, append(2, 2, 1, [e(1, 'c'), e(2, 'd'), e(2, 'f')], 4), 0)
+    expect(only(straddle, 'AppendEntriesReply')[0]).toMatchObject({ success: true, matchIndex: 5 })
+    expect(node.entries).toEqual([e(2, 'd'), e(2, 'f')])
+    expect(node.commitIndex).toBe(4)
+    expect(straddle).toContainEqual({ kind: 'logAppended', from: 4 })
+  })
+
+  it('stops the conflict walk-back at the snapshot instead of reading compacted terms', () => {
+    const node = makeNode(2, NO_BUGS, SNAP)
+    node.currentTerm = 3
+    node.snapshot = { lastIncludedIndex: 3, lastIncludedTerm: 1, digest: 0 }
+    node.entries = [e(1, 'd'), e(1, 'f')]
+    node.commitIndex = 3
+    const effects = node.onMessage(1, append(3, 5, 2, []), 0)
+    expect(only(effects, 'AppendEntriesReply')[0]).toMatchObject({ success: false, conflictIndex: 4 })
+
+    // The leader's term at the last included index disagrees (only possible under a bug): the hint is that index.
+    const odd = node.onMessage(1, append(3, 2, 1, [e(2, 'c'), e(3, 'd')]), 0)
+    expect(only(odd, 'AppendEntriesReply')[0]).toMatchObject({ success: false, conflictIndex: 3 })
+  })
+
+  it('keeps its snapshot through a crash and restarts with it applied', () => {
+    const { node } = compactedLeader()
+    node.crash()
+    node.restart(1000)
+    expect(node.snapshot.lastIncludedIndex).toBe(4)
+    expect(node.entries).toHaveLength(2)
+    expect(node.commitIndex).toBe(4)
   })
 })

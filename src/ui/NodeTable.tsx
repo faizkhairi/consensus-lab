@@ -63,7 +63,7 @@ export function NodeTable({ ctl }: Props) {
                   {node.votedFor === null ? '-' : serverName(node.votedFor)}
                 </td>
                 <td className="py-1.5 pr-3 text-slate-300">{node.commitIndex}</td>
-                <td className="py-1.5 pr-3 text-slate-300">{node.log.length}</td>
+                <td className="py-1.5 pr-3 text-slate-300">{node.lastLogIndex}</td>
                 <td className="py-1.5 pr-3">
                   <button
                     type="button"

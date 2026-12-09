@@ -96,7 +96,7 @@ describe('SimController', () => {
       JSON.stringify({
         events: ctl.cluster.eventCount,
         trace: ctl.cluster.trace,
-        nodes: ctl.cluster.nodes.map((n) => [n.currentTerm, n.votedFor, n.role, n.commitIndex, n.log]),
+        nodes: ctl.cluster.nodes.map((n) => [n.currentTerm, n.votedFor, n.role, n.commitIndex, n.entries]),
       })
 
     it('undoes exactly one event and pauses', () => {

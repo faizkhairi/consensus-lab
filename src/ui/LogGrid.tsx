@@ -4,6 +4,9 @@ import type { SimController } from './controller'
 import { useSim } from './useSim'
 
 const WINDOW = 24
+const SNAPSHOT_FILL = {
+  backgroundImage: 'repeating-linear-gradient(135deg, rgb(71 85 105) 0 2px, transparent 2px 6px)',
+}
 
 interface Props {
   readonly ctl: SimController
@@ -17,7 +20,8 @@ export function LogGrid({ ctl }: Props) {
   useSim(ctl)
   const cluster = ctl.cluster
   const nodes = cluster.nodes
-  const longest = Math.max(1, cluster.oracle.committed.length, ...nodes.map((n) => n.log.length))
+  const longest = Math.max(1, cluster.oracle.committed.length, ...nodes.map((n) => n.lastLogIndex))
+  const anySnapshot = nodes.some((n) => n.snapshot.lastIncludedIndex > 0)
 
   let start = Math.max(1, longest - (WINDOW - 1))
   let end = longest
@@ -52,6 +56,19 @@ export function LogGrid({ ctl }: Props) {
     )
   }
 
+  // Compacted entries are gone from the server's log; only the snapshot remains. Every column
+  // keeps a cell, so a screen reader still maps cells to columns. The first compacted cell says
+  // once how far the snapshot reaches and the rest stay empty.
+  const snapshotCell = (index: number, first: boolean, last: number) => (
+    <td
+      key={index}
+      className="h-8 w-8 shrink-0 border border-dashed border-slate-500 bg-slate-800"
+      style={SNAPSHOT_FILL}
+    >
+      {first && <span className="sr-only">snapshot through index {last}</span>}
+    </td>
+  )
+
   return (
     <section className="rounded-lg border border-slate-800 bg-slate-900 p-4">
       <h2 className="text-sm font-semibold text-slate-200">Replicated logs</h2>
@@ -76,8 +93,9 @@ export function LogGrid({ ctl }: Props) {
                   S{node.id + 1}
                 </th>
                 {columns.map((index) => {
-                  const entry = node.log[index - 1]
-                  return cell(entry, index, index <= node.commitIndex)
+                  const last = node.snapshot.lastIncludedIndex
+                  if (index <= last) return snapshotCell(index, index === columns[0], last)
+                  return cell(node.entryAt(index), index, index <= node.commitIndex)
                 })}
               </tr>
             ))}
@@ -86,6 +104,17 @@ export function LogGrid({ ctl }: Props) {
       </div>
       <p className="mt-2 text-xs text-slate-400">
         indices {start} to {end} of {longest}
+        {anySnapshot && (
+          <>
+            {'. '}
+            <span
+              aria-hidden="true"
+              className="inline-block h-2.5 w-2.5 border border-dashed border-slate-500 bg-slate-800 align-middle"
+              style={SNAPSHOT_FILL}
+            />{' '}
+            Compacted into a snapshot
+          </>
+        )}
       </p>
     </section>
   )

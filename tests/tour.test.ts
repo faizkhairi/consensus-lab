@@ -38,7 +38,7 @@ describe('guided tour', () => {
       step.enter(ctl)
       ctl.runHeadless(10_000)
     }
-    const cmds = ctl.cluster.nodes.map((n) => n.log.map((e) => e.cmd).join(' '))
+    const cmds = ctl.cluster.nodes.map((n) => n.entries.map((e) => e.cmd).join(' '))
     expect(new Set(cmds).size).toBe(1)
     expect(cmds[0]).toContain('w6')
     expect(cmds[0]).toContain('w7')

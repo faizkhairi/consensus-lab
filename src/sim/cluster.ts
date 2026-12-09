@@ -349,6 +349,27 @@ export class Cluster {
             this.oracle.onTruncate(node, effect.from, effect.role, this.now, this.eventCount),
           )
           break
+        case 'snapshot': {
+          const last = node.snapshot.lastIncludedIndex
+          if (effect.installed) {
+            // An installed snapshot can replace the whole log, so log matching is rechecked.
+            logChanged = true
+            const sender = node.leaderId === null ? 'the leader' : name(node.leaderId)
+            this.log(
+              'snapshot',
+              `${name(node.id)} installed a snapshot from ${sender} through index ${last}`,
+              node,
+            )
+          } else if (node.role === 'leader') {
+            this.log(
+              'snapshot',
+              `${name(node.id)} compacted its log into a snapshot through index ${last}`,
+              node,
+            )
+          }
+          this.noteViolations(this.oracle.onSnapshot(node, this.now, this.eventCount))
+          break
+        }
       }
     }
     if (logChanged) {
@@ -371,6 +392,8 @@ export class Cluster {
         if (!node || node.alive) return
         this.log('restart', `${name(node.id)} restarted`, node)
         this.applyEffects(node, node.restart(this.now))
+        // The snapshot was persisted before the crash and is trusted from here on, so check it now.
+        this.noteViolations(this.oracle.onSnapshot(node, this.now, this.eventCount))
         break
       }
       case 'partition':
