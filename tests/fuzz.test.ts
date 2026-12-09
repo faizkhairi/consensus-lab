@@ -141,11 +141,14 @@ describe('fuzz: what each hunt can be expected to reach', () => {
     expect(huntOutlook(preVote, 'commitPriorTerm', 20000)).toEqual({ kind: 'fine' })
   })
 
-  it('has nothing to say about bugs PreVote leaves reachable, textbook Raft or an unmeasured set', () => {
+  it('has nothing to say about bugs PreVote leaves reachable or textbook Raft, and calls an unmeasured set unmeasured', () => {
     expect(huntOutlook(preVote, 'forgetVoteOnRestart', 1000)).toEqual({ kind: 'fine' })
     expect(huntOutlook(preVote, 'skipUpToDateCheck', 1000)).toEqual({ kind: 'fine' })
     expect(huntOutlook(undefined, 'commitPriorTerm', 1000)).toEqual({ kind: 'fine' })
     expect(huntOutlook(NO_EXTENSIONS, 'commitPriorTerm', 1000)).toEqual({ kind: 'fine' })
+    // The same flags against a table that has no PreVote row are an unmeasured set, not a fine one.
+    expect(huntOutlook(preVote, 'forgetVoteOnRestart', 1000, [])).toEqual({ kind: 'unmeasured' })
+    expect(huntOutlook(preVote, 'commitPriorTerm', 20000, [])).toEqual({ kind: 'unmeasured' })
   })
 
   // Every combination of extensions the UI can produce, as flags.
@@ -177,13 +180,15 @@ describe('fuzz: what each hunt can be expected to reach', () => {
     expect(huntOutlook(NO_EXTENSIONS, 'commitPriorTerm', 1000, [])).toEqual({ kind: 'fine' })
   })
 
-  it('has every recorded first hit really find its bug at that seed, and nothing from the same bug earlier in its own row', () => {
+  it('has every recorded first hit find its bug at that seed and miss it at the seed before, and are not also in the within list', () => {
     for (const row of REACH) {
       const extensions = Object.fromEntries(row.extensions.map((n) => [n, true]))
       const flags = { ...NO_EXTENSIONS, ...extensions }
       for (const [bug, seed] of Object.entries(row.firstHit) as [BugName, number][]) {
         const fuzzCase = makeCase(seed, onlyBug(bug), DEFAULT_FUZZ_DURATION, flags)
         expect(runCase(fuzzCase).violation?.invariant).toBe(BUG_INFO[bug].breaks)
+        const before = makeCase(seed - 1, onlyBug(bug), DEFAULT_FUZZ_DURATION, flags)
+        expect(runCase(before).violation).toBeNull()
         expect(row.within).not.toContain(bug)
       }
     }
