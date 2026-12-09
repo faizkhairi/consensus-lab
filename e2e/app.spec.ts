@@ -175,6 +175,16 @@ test('the fuzzer says when PreVote makes the chosen bug too rare for the hunt', 
   await expect(page.getByRole('note').filter({ hasText: 'rarely found' })).toHaveCount(0)
 })
 
+test('the fuzzer says when the reach of the chosen extensions is not measured', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('switch', { name: 'PreVote' }).click()
+  await page.getByRole('switch', { name: 'Log compaction' }).click()
+  await page.getByRole('tab', { name: 'Fuzzer' }).click()
+  await expect(page.getByRole('note').filter({ hasText: 'Nobody has measured' })).toContainText(
+    'proves little',
+  )
+})
+
 test('a pinned bug replay says it loads a textbook run, and only when an extension is on', async ({
   page,
 }) => {
@@ -232,6 +242,7 @@ test('the tour says it switched extensions off only on the steps that do', async
   await expect(tour.getByRole('heading', { name: 'Log replication' })).toBeVisible()
   await expect(tour).not.toContainText(note)
 })
+
 test('log compaction shades the compacted prefix of each server log', async ({ page }) => {
   // An election and ten committed writes: past 30 s when every worker is busy.
   test.slow()
