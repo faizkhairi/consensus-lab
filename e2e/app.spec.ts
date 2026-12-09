@@ -63,6 +63,8 @@ test('a shared link replays the exact run, including its violation', async ({ pa
 test('Raft extensions switch on from Controls, reach the fuzzer and survive a share link', async ({
   page,
 }) => {
+  // An election, the extension switches, a reload and an axe scan: past 30 s when every worker is busy.
+  test.slow()
   await page.goto('./')
   const cluster = page.getByRole('region', { name: 'Cluster' })
   const toggle = page.getByRole('switch', { name: 'PreVote' })
