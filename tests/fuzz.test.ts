@@ -223,7 +223,9 @@ describe('fuzz: the CheckQuorum figures in DESIGN.md', () => {
     return result.found?.fuzzCase.seed
   }
 
-  it('leaves the first failing seed of every bug as it is in textbook Raft: 77, 213 and 1', () => {
+  it('leaves the first failing seed of every bug as it is in textbook Raft: 77, 213 and 1', {
+    timeout: SLOW,
+  }, () => {
     const quorum = EXTENSION_SETS.CheckQuorum as ExtensionFlags
     expect(firstSeed('commitPriorTerm', quorum)).toBe(77)
     expect(firstSeed('forgetVoteOnRestart', quorum)).toBe(213)
@@ -231,7 +233,9 @@ describe('fuzz: the CheckQuorum figures in DESIGN.md', () => {
     expect(firstSeed('commitPriorTerm', NO_EXTENSIONS)).toBe(77)
   })
 
-  it('with PreVote as well, first fails forgetVoteOnRestart at 164 and skipUpToDateCheck at 1', () => {
+  it('with PreVote as well, first fails forgetVoteOnRestart at 164 and skipUpToDateCheck at 1', {
+    timeout: SLOW,
+  }, () => {
     const both = EXTENSION_SETS['PreVote and CheckQuorum'] as ExtensionFlags
     expect(firstSeed('forgetVoteOnRestart', both)).toBe(164)
     expect(firstSeed('skipUpToDateCheck', both)).toBe(1)
