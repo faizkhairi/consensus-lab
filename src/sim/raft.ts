@@ -365,6 +365,10 @@ export class RaftNode {
 
     // Entries at or below our snapshot are committed, and every leader holds the
     // committed entries (Leader Completeness), so only the part above it matters.
+    // The reply below claims matchIndex = base for a prefix the leader never compared
+    // against our log: it is sound only because of Leader Completeness. With an injected
+    // bug that breaks it (BugFlags), that claim can let a leader count a replica that does
+    // not hold the entry, so first-hit seeds can differ with snapshots on.
     const base = this.snapshot.lastIncludedIndex
     let prevLogIndex = msg.prevLogIndex
     let prevLogTerm = msg.prevLogTerm

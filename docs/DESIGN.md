@@ -232,3 +232,5 @@ In fuzz runs with snapshots on, followers install a snapshot in 296 of the first
 | `commitPriorTerm`     | 77             | 6,481                              |
 | `forgetVoteOnRestart` | 86             | 67                                 |
 | `skipUpToDateCheck`   | 1              | 4                                  |
+
+A follower that replies to an AppendEntries that lies wholly inside its snapshot says it matches the leader up to the snapshot, without comparing logs. That is sound only because every leader holds the committed entries (Leader Completeness); with an injected bug that breaks it, first-hit seeds can shift with snapshots on.
