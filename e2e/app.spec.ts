@@ -104,6 +104,8 @@ test('both extensions survive a share link', async ({ page }) => {
   await page.goto('./')
   await page.getByRole('switch', { name: 'PreVote' }).click()
   await page.getByRole('switch', { name: 'CheckQuorum' }).click()
+  // Switching restarts the run: share the one that has a leader, not the half-built restart.
+  await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
   await page.getByRole('button', { name: 'Share link' }).click()
   await expect(page).toHaveURL(/#run=/)
   const link = page.url()
@@ -117,6 +119,8 @@ test('the extension switches have no serious or critical accessibility violation
   await page.goto('./')
   await page.getByRole('switch', { name: 'PreVote' }).click()
   await page.getByRole('switch', { name: 'CheckQuorum' }).click()
+  // Audit the settled page, not the moment of the restart.
+  await expect(page.getByRole('img', { name: /is leader of term \d+/ })).toBeVisible({ timeout: 10_000 })
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze()
