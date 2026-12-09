@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_FUZZ_DURATION, hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
-import { BUG_INFO, huntOutlook, onlyBug, PINNED, REACH } from '../src/sim/scenarios'
-import { BUG_NAMES, type BugName, NO_BUGS, NO_EXTENSIONS } from '../src/sim/types'
+import { BUG_INFO, huntOutlook, onlyBug, PINNED, REACH, reachFor } from '../src/sim/scenarios'
+import {
+  BUG_NAMES,
+  type BugName,
+  EXTENSION_NAMES,
+  type ExtensionFlags,
+  NO_BUGS,
+  NO_EXTENSIONS,
+} from '../src/sim/types'
 import { EXTENSION_SETS } from './helpers'
 
 // Hunts take about a second each, and five or more under coverage instrumentation
@@ -139,6 +146,35 @@ describe('fuzz: what each hunt can be expected to reach', () => {
     expect(huntOutlook(preVote, 'skipUpToDateCheck', 1000)).toEqual({ kind: 'fine' })
     expect(huntOutlook(undefined, 'commitPriorTerm', 1000)).toEqual({ kind: 'fine' })
     expect(huntOutlook(NO_EXTENSIONS, 'commitPriorTerm', 1000)).toEqual({ kind: 'fine' })
+  })
+
+  // Every combination of extensions the UI can produce, as flags.
+  const nonEmptySubsets: ExtensionFlags[] = Array.from(
+    { length: 2 ** EXTENSION_NAMES.length - 1 },
+    (_, i) => ({
+      ...NO_EXTENSIONS,
+      ...Object.fromEntries(EXTENSION_NAMES.map((name, bit) => [name, ((i + 1) >> bit) % 2 === 1])),
+    }),
+  )
+
+  it('gives every non-empty combination of extensions a measured row or an unmeasured outlook', () => {
+    expect(nonEmptySubsets).toHaveLength(2 ** EXTENSION_NAMES.length - 1)
+    for (const flags of nonEmptySubsets) {
+      for (const bug of BUG_NAMES) {
+        const outlook = huntOutlook(flags, bug, 1000)
+        if (reachFor(flags) === undefined) expect(outlook).toEqual({ kind: 'unmeasured' })
+        else expect(outlook.kind).not.toBe('unmeasured')
+      }
+    }
+  })
+
+  it('calls every combination unmeasured when the table has no row for it, whatever the bug and depth', () => {
+    for (const flags of nonEmptySubsets) {
+      for (const bug of BUG_NAMES) {
+        expect(huntOutlook(flags, bug, 100_000, [])).toEqual({ kind: 'unmeasured' })
+      }
+    }
+    expect(huntOutlook(NO_EXTENSIONS, 'commitPriorTerm', 1000, [])).toEqual({ kind: 'fine' })
   })
 
   it('has every recorded first hit really find its bug at that seed, and nothing from the same bug earlier in its own row', () => {

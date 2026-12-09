@@ -138,9 +138,12 @@ const activeNames = (extensions: ExtensionFlags | undefined): readonly Extension
   EXTENSION_NAMES.filter((name) => extensions?.[name])
 
 /** The measured row for exactly this set of extensions, or undefined for none or an unmeasured one. */
-export function reachFor(extensions: ExtensionFlags | undefined): Reach | undefined {
+export function reachFor(
+  extensions: ExtensionFlags | undefined,
+  table: readonly Reach[] = REACH,
+): Reach | undefined {
   const active = activeNames(extensions)
-  return REACH.find(
+  return table.find(
     (r) => r.extensions.length === active.length && r.extensions.every((n) => active.includes(n)),
   )
 }
@@ -152,17 +155,25 @@ export function deepReachable(extensions: ExtensionFlags | undefined): readonly 
 
 export type HuntOutlook =
   | { readonly kind: 'fine' }
+  /** Extensions are on and nobody has measured what a hunt reaches with this combination. */
+  | { readonly kind: 'unmeasured' }
   /** The hunt may well come back clean even though the bug exists. */
   | { readonly kind: 'tooShallow'; readonly firstHit: number | null }
 
-/** Whether a hunt of `seeds` seeds for `bug` is expected to find it with these extensions on. */
+/**
+ * Whether a hunt of `seeds` seeds for `bug` is expected to find it with these extensions on.
+ * Textbook Raft is fine; extensions with no row in the table are 'unmeasured', never 'fine'.
+ */
 export function huntOutlook(
   extensions: ExtensionFlags | undefined,
   bug: BugName,
   seeds: number,
+  table: readonly Reach[] = REACH,
 ): HuntOutlook {
-  const reach = reachFor(extensions)
-  if (reach === undefined || reach.within.includes(bug)) return { kind: 'fine' }
+  if (activeNames(extensions).length === 0) return { kind: 'fine' }
+  const reach = reachFor(extensions, table)
+  if (reach === undefined) return { kind: 'unmeasured' }
+  if (reach.within.includes(bug)) return { kind: 'fine' }
   const firstHit = reach.firstHit[bug]
   if (firstHit !== undefined && seeds >= firstHit) return { kind: 'fine' }
   return { kind: 'tooShallow', firstHit: firstHit ?? null }

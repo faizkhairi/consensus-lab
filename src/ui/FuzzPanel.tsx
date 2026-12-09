@@ -37,6 +37,12 @@ function shallowNotice(
   seeds: number,
 ): string | null {
   if (outlook.kind === 'fine') return null
+  if (outlook.kind === 'unmeasured') {
+    return (
+      `Nobody has measured how many seeds it takes to reach "${BUG_INFO[bug].title}" with ${extensionList} on. ` +
+      `A hunt of ${seeds.toLocaleString()} seeds that reports no violation proves little. Switch the extensions off to hunt it with a known reach.`
+    )
+  }
   const bugTitle = BUG_INFO[bug].title
   const deeper =
     outlook.firstHit === null ? undefined : SEED_OPTIONS.find((n) => n >= (outlook.firstHit as number))
