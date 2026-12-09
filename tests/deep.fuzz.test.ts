@@ -45,6 +45,8 @@ describe.each(Object.entries(EXTENSION_SETS))(`deep fuzz with %s (${SEEDS} seeds
 
 // REACH says the first hit of each slower bug is at seed N. The unit suite checks seed N hits and
 // seed N - 1 misses; this checks that every seed before N misses too, so N really is the first.
+// Each row is its own test, so each has the full 600 s testTimeout. Measured on this machine: the
+// PreVote row, 9,302 seeds, takes about 32 s.
 describe('deep fuzz: recorded first hits are first', () => {
   const rows = REACH.flatMap((row) =>
     (Object.entries(row.firstHit) as [BugName, number][]).map(
