@@ -565,6 +565,34 @@ describe('RaftNode: PreVote (thesis 9.6)', () => {
     expect(moved.preVotes.size).toBe(0)
   })
 
+  it('becomes a follower when it grants a real vote in its own term', () => {
+    const node = preNode()
+    node.currentTerm = 2
+    node.onElectionTimeout(0)
+    expect(node.role).toBe('precandidate')
+    const effects = node.onMessage(3, requestVote(2, 3), 5) // a candidate of term 2 exists
+    expect(granted(effects)).toBe(true)
+    expect(node.votedFor).toBe(3)
+    expect(node.role).toBe('follower')
+    expect(node.preVotes.size).toBe(0)
+    expect(effects).toContainEqual({ kind: 'steppedDown', from: 'precandidate' })
+    // Pre-vote grants that arrive afterwards cannot start an election in the term it has voted in.
+    for (const peer of [1, 2, 4]) expect(node.onMessage(peer, preGrant(2, 3), 6)).toEqual([])
+    expect(node.role).toBe('follower')
+    expect(node.currentTerm).toBe(2)
+  })
+
+  it('stays a pre-candidate when it refuses the vote', () => {
+    const node = preNode()
+    node.currentTerm = 2
+    node.log = [{ term: 2, cmd: 'a' }]
+    node.onElectionTimeout(0)
+    const effects = node.onMessage(3, requestVote(2, 3, 0, 0), 5) // its log is behind ours
+    expect(granted(effects)).toBe(false)
+    expect(node.role).toBe('precandidate')
+    expect(node.votedFor).toBeNull()
+  })
+
   it('learns a higher term from a reply and steps down to follower', () => {
     const node = preNode()
     node.onElectionTimeout(0)

@@ -269,6 +269,8 @@ export class RaftNode {
         this.votedFor = msg.candidateId
         granted = true
         effects.push(this.resetElectionTimer(now))
+        // A candidate of this term exists and we have voted for it: stop polling for the next term.
+        if (this.role === 'precandidate') this.becomeFollower(msg.term, now, effects)
       }
     }
     const reply: RequestVoteReply = { type: 'RequestVoteReply', term: this.currentTerm, voteGranted: granted }
