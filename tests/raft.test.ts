@@ -558,9 +558,11 @@ describe('RaftNode: PreVote (thesis 9.6)', () => {
     moved.onElectionTimeout(0)
     moved.onMessage(1, append(0, 0, 0, []), 1) // a leader of term 0 appears: back to follower
     expect(moved.role).toBe('follower')
-    expect(moved.onMessage(1, preGrant(0, 1), 2)).toEqual([])
-    expect(moved.onMessage(2, preGrant(0, 1), 3)).toEqual([])
+    // Four grants would be a majority of five on their own, so only the role check can ignore them.
+    for (const peer of [1, 2, 3, 4]) expect(moved.onMessage(peer, preGrant(0, 1), 2 + peer)).toEqual([])
     expect(moved.role).toBe('follower')
+    expect(moved.currentTerm).toBe(0)
+    expect(moved.preVotes.size).toBe(0)
   })
 
   it('learns a higher term from a reply and steps down to follower', () => {
