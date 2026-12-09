@@ -738,4 +738,12 @@ describe('RaftNode: CheckQuorum (thesis 6.2)', () => {
     expect(node.quorumBeats).toBe(0)
   })
 
+  it('clears the votes it collected when it steps down for lack of a quorum, as any step-down does', () => {
+    const node = makeNode(0, NO_BUGS, QUORUM)
+    elect(node)
+    expect(node.votes.size).toBe(3)
+    beat(node, WINDOW)
+    expect(node.role).toBe('follower')
+    expect(node.votes.size).toBe(0)
+  })
 })

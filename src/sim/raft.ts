@@ -220,6 +220,7 @@ export class RaftNode {
   private stepDownForQuorum(now: number, effects: Effect[]): void {
     this.role = 'follower'
     this.leaderId = null
+    this.votes.clear()
     effects.push(
       { kind: 'steppedDown', from: 'leader', lostQuorum: true },
       { kind: 'heartbeatTimer', at: null },
