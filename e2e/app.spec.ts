@@ -97,6 +97,8 @@ test('PreVote switches on from Controls, reaches the fuzzer and survives a share
 })
 
 test('the fuzzer says when PreVote makes the chosen bug too rare for the hunt', async ({ page }) => {
+  // A 1000 seed hunt in the browser takes up to half a minute when every worker is busy.
+  test.slow()
   await page.goto('./')
   await page.getByRole('switch', { name: 'PreVote' }).click()
   await page.getByRole('tab', { name: 'Fuzzer' }).click()
@@ -111,6 +113,12 @@ test('the fuzzer says when PreVote makes the chosen bug too rare for the hunt', 
   await page.getByRole('button', { name: 'Hunt' }).click()
   await expect(page.getByText('No violation in 1000 seeds.')).toBeVisible({ timeout: 60_000 })
   await expect(page.getByText('This does not show the bug is absent.')).toBeVisible()
+  // The same sentence once: the live note steps aside for the one that belongs to the finished hunt.
+  await expect(page.getByText('is rarely found')).toHaveCount(1)
+  // Changing a picker after the hunt brings the live note back for the new choice.
+  await page.getByLabel('Seeds').selectOption('5000')
+  await expect(notice).toBeVisible()
+  await page.getByLabel('Seeds').selectOption('1000')
 
   await page.getByLabel('Bug to hunt').selectOption('skipUpToDateCheck')
   await expect(page.getByRole('note').filter({ hasText: 'rarely found' })).toHaveCount(0)

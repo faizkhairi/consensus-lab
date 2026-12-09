@@ -92,6 +92,9 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
       ? null
       : shallowNotice(huntOutlook(extensions, choice, seedCount), choice, extensionList, seedCount)
 
+  // After a clean hunt the sentence is already shown under the result: not twice.
+  const finishedWithThisNotice = clean !== null && !found && ranNotice === notice
+
   const getWorker = (): Worker => {
     if (!workerRef.current) {
       const worker = new Worker(new URL('../worker/fuzz.worker.ts', import.meta.url), { type: 'module' })
@@ -226,7 +229,7 @@ export function FuzzPanel({ ctl, onReplay }: Props) {
           : 'Hunts textbook Raft. Switch on Raft extensions in Controls to hunt with them.'}
       </p>
 
-      {notice && !running && (
+      {notice && !running && !finishedWithThisNotice && (
         <p
           role="note"
           className="rounded border border-amber-900/60 bg-amber-950/30 p-2 text-xs text-amber-100"
