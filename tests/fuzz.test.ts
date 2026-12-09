@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_FUZZ_DURATION, hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
+import { Cluster } from '../src/sim/cluster'
+import { caseConfig, DEFAULT_FUZZ_DURATION, hunt, makeCase, runCase, shrink } from '../src/sim/fuzz'
 import { BUG_INFO, huntOutlook, onlyBug, PINNED, REACH, reachFor } from '../src/sim/scenarios'
 import {
   BUG_NAMES,
@@ -9,7 +10,7 @@ import {
   NO_BUGS,
   NO_EXTENSIONS,
 } from '../src/sim/types'
-import { EXTENSION_SETS } from './helpers'
+import { EXTENSION_SETS, fingerprint } from './helpers'
 
 // Hunts take about a second each, and five or more under coverage instrumentation
 // while the other test files compete for the CPU.
@@ -212,4 +213,44 @@ describe('fuzz: what each hunt can be expected to reach', () => {
       }
     }
   })
+})
+
+// The numbers quoted in docs/DESIGN.md for CheckQuorum. Hunts count seeds from 1, so the first
+// failing seed is exactly where `hunt` stops.
+describe('fuzz: the CheckQuorum figures in DESIGN.md', () => {
+  const firstSeed = (bug: BugName, extensions: ExtensionFlags) => {
+    const result = hunt({ bugs: onlyBug(bug), seeds: 400, extensions })
+    return result.found?.fuzzCase.seed
+  }
+
+  it('leaves the first failing seed of every bug as it is in textbook Raft: 77, 213 and 1', () => {
+    const quorum = EXTENSION_SETS.CheckQuorum as ExtensionFlags
+    expect(firstSeed('commitPriorTerm', quorum)).toBe(77)
+    expect(firstSeed('forgetVoteOnRestart', quorum)).toBe(213)
+    expect(firstSeed('skipUpToDateCheck', quorum)).toBe(1)
+    expect(firstSeed('commitPriorTerm', NO_EXTENSIONS)).toBe(77)
+  })
+
+  it('with PreVote as well, first fails forgetVoteOnRestart at 164 and skipUpToDateCheck at 1', () => {
+    const both = EXTENSION_SETS['PreVote and CheckQuorum'] as ExtensionFlags
+    expect(firstSeed('forgetVoteOnRestart', both)).toBe(164)
+    expect(firstSeed('skipUpToDateCheck', both)).toBe(1)
+  })
+
+  it(
+    'changes about half of the first 300 correct-mode runs: 158 of them',
+    () => {
+      const quorum = EXTENSION_SETS.CheckQuorum as ExtensionFlags
+      const print = (seed: number, extensions?: ExtensionFlags) => {
+        const fuzzCase = makeCase(seed, NO_BUGS, DEFAULT_FUZZ_DURATION, extensions)
+        const cluster = new Cluster(caseConfig(fuzzCase), { timed: fuzzCase.faults, recordTrace: false })
+        cluster.runUntil(fuzzCase.duration)
+        return fingerprint(cluster)
+      }
+      let changed = 0
+      for (let seed = 1; seed <= 300; seed++) if (print(seed) !== print(seed, quorum)) changed++
+      expect(changed).toBe(158)
+    },
+    SLOW,
+  )
 })
