@@ -56,15 +56,17 @@ export function LogGrid({ ctl }: Props) {
     )
   }
 
-  // Compacted entries are gone from the server's log; only the snapshot remains. The cells
-  // are hidden from assistive technology: the row header says once how far the snapshot reaches.
-  const snapshotCell = (index: number) => (
+  // Compacted entries are gone from the server's log; only the snapshot remains. Every column
+  // keeps a cell, so a screen reader still maps cells to columns. The first compacted cell says
+  // once how far the snapshot reaches and the rest stay empty.
+  const snapshotCell = (index: number, first: boolean, last: number) => (
     <td
       key={index}
-      aria-hidden="true"
       className="h-8 w-8 shrink-0 border border-dashed border-slate-500 bg-slate-800"
       style={SNAPSHOT_FILL}
-    />
+    >
+      {first && <span className="sr-only">snapshot through index {last}</span>}
+    </td>
   )
 
   return (
@@ -89,18 +91,10 @@ export function LogGrid({ ctl }: Props) {
               <tr key={node.id}>
                 <th scope="row" className="w-16 text-left text-xs font-medium text-slate-400">
                   S{node.id + 1}
-                  {node.snapshot.lastIncludedIndex > 0 && (
-                    <>
-                      {' '}
-                      <span className="sr-only">
-                        snapshot through index {node.snapshot.lastIncludedIndex}
-                      </span>
-                    </>
-                  )}
                 </th>
                 {columns.map((index) => {
                   const last = node.snapshot.lastIncludedIndex
-                  if (index <= last) return snapshotCell(index)
+                  if (index <= last) return snapshotCell(index, index === columns[0], last)
                   return cell(node.entryAt(index), index, index <= node.commitIndex)
                 })}
               </tr>

@@ -260,8 +260,8 @@ test('log compaction shades the compacted prefix of each server log', async ({ p
   const noted = await page.getByText(/^snapshot through index \d+$/).count()
   expect(noted).toBeGreaterThanOrEqual(1)
   expect(noted).toBeLessThanOrEqual(5)
-  // The compacted cells themselves are hidden from assistive technology.
-  await expect(page.locator('td[aria-hidden="true"]').first()).toBeAttached()
+  // Every column keeps a cell, so the compacted ones stay in the accessibility tree.
+  await expect(page.locator('td[aria-hidden="true"]')).toHaveCount(0)
 })
 
 test('clicking a server crashes it and labels it down', async ({ page }) => {
