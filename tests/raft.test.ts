@@ -857,9 +857,19 @@ describe('RaftNode: log compaction and InstallSnapshot (paper section 7)', () =>
     const second = [...node.onMessage(1, ok(1, 3), 0), ...node.onMessage(2, ok(1, 3), 0)]
     expect(second.filter((x) => x.kind === 'snapshot')).toHaveLength(1)
     expect(node.snapshot.lastIncludedIndex).toBe(2)
-    // A commit that moves nothing never reaches compaction with an empty range.
-    const again = node.onMessage(3, ok(1, 3), 0)
-    expect(again.some((x) => x.kind === 'snapshot')).toBe(false)
+  })
+
+  it('with a threshold of 0, a follower that just installed a snapshot does not compact an empty range on its next commit', () => {
+    const node = makeNode(2, NO_BUGS, { ...SNAP, snapshotThreshold: 0 })
+    node.currentTerm = 2
+    const log = [e(1, 'a'), e(1, 'b'), e(2, 'c')]
+    node.onMessage(1, install(2, 3, 2, log), 0)
+    // Its commit index now equals its snapshot index. The next commit would compact nothing.
+    expect(node.commitIndex).toBe(3)
+    const effects = node.onMessage(1, append(2, 3, 2, [e(2, 'd')], 4), 10)
+    expect(node.commitIndex).toBe(4)
+    expect(effects.some((x) => x.kind === 'snapshot')).toBe(false)
+    expect(node.snapshot.lastIncludedIndex).toBe(3)
   })
 
   it('sends a lagging follower one snapshot per writes, and resends only on the heartbeat tick', () => {
