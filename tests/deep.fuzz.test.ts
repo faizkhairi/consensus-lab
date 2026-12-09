@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { hunt } from '../src/sim/fuzz'
-import { BUG_INFO, deepReachable, onlyBug } from '../src/sim/scenarios'
-import { BUG_NAMES, NO_BUGS } from '../src/sim/types'
+import { BUG_INFO, deepReachable, onlyBug, REACH } from '../src/sim/scenarios'
+import { BUG_NAMES, type BugName, NO_BUGS, NO_EXTENSIONS } from '../src/sim/types'
 import { EXTENSION_SETS } from './helpers'
 
 // The deep gate. CI runs it with a larger FUZZ_SEEDS than the unit suite's smoke test.
@@ -40,5 +40,21 @@ describe.each(Object.entries(EXTENSION_SETS))(`deep fuzz with %s (${SEEDS} seeds
   it.each(deepReachable(extensions) ?? [])('catches %s', (name) => {
     const result = hunt({ bugs: onlyBug(name), seeds: SEEDS, extensions })
     expect(result.found?.violation.invariant).toBe(BUG_INFO[name].breaks)
+  })
+})
+
+// REACH says the first hit of each slower bug is at seed N. The unit suite checks seed N hits and
+// seed N - 1 misses; this checks that every seed before N misses too, so N really is the first.
+describe('deep fuzz: recorded first hits are first', () => {
+  const rows = REACH.flatMap((row) =>
+    (Object.entries(row.firstHit) as [BugName, number][]).map(
+      ([bug, seed]) => [`${row.extensions.join(' and ')} ${bug} at seed ${seed}`, row, bug, seed] as const,
+    ),
+  )
+
+  it.each(rows)('has nothing earlier than %s', (_label, row, bug, seed) => {
+    const extensions = { ...NO_EXTENSIONS, ...Object.fromEntries(row.extensions.map((n) => [n, true])) }
+    const result = hunt({ bugs: onlyBug(bug), seeds: seed - 1, extensions })
+    expect(result.found).toBeNull()
   })
 })
