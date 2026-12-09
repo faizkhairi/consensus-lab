@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { type ExtensionFlags, NO_EXTENSIONS } from '../src/sim/types'
 import { SimController } from '../src/ui/controller'
-import { enterStep, interactiveSession, TEXTBOOK_NOTE, TOUR, TOUR_SEED } from '../src/ui/tour'
+import { enterStep, interactiveSession, TEXTBOOK_NOTE, TOUR, TOUR_NOTE, TOUR_SEED } from '../src/ui/tour'
 
 /** Walk the tour headlessly and report how each step ended. */
 function walk() {
@@ -72,7 +72,13 @@ describe('guided tour with extensions on', () => {
   })
 
   it('keeps the note out of the step text and words it as a statement about replaying', () => {
-    for (const step of TOUR) expect(step.body).not.toContain(TEXTBOOK_NOTE)
+    for (const step of TOUR) {
+      expect(step.body).not.toContain(TEXTBOOK_NOTE)
+      expect(step.body).not.toContain(TOUR_NOTE)
+    }
+    expect(TOUR_NOTE).toBe(
+      'This step loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.',
+    )
     expect(TEXTBOOK_NOTE).toBe(
       'Replaying loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.',
     )

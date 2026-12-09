@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SimController, Snapshot } from './controller'
-import { enterStep, type Panel, TEXTBOOK_NOTE, TOUR } from './tour'
+import { enterStep, type Panel, TOUR, TOUR_NOTE } from './tour'
 import { useSim } from './useSim'
 
 interface Props {
@@ -82,7 +82,7 @@ export function TourBar({ ctl, onSetTab, onExit }: Props) {
         {step.body.map((paragraph) => (
           <p key={paragraph}>{paragraph}</p>
         ))}
-        {dropped[index] && <p className="text-xs text-amber-200">{TEXTBOOK_NOTE}</p>}
+        {dropped[index] && <p className="text-xs text-amber-200">{TOUR_NOTE}</p>}
       </div>
       {statusLine && (
         <p role="status" className="mt-2 text-xs text-sky-300">

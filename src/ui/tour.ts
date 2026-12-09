@@ -58,6 +58,10 @@ const allCommitted = (cluster: Cluster) => {
 export const TEXTBOOK_NOTE =
   'Replaying loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.'
 
+/** The tour's own wording: a tour step is not a replay, but it loads the same textbook run. */
+export const TOUR_NOTE =
+  'This step loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.'
+
 /** Enter a step and say whether doing so switched Raft extensions off. */
 export function enterStep(ctl: SimController, step: TourStep): boolean {
   const had = ctl.session.extensions !== undefined
