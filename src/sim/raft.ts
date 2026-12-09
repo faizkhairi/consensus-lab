@@ -54,6 +54,13 @@ export class RaftNode {
   /** PreVote: peers that granted a pre-vote in the current round (self included). */
   readonly preVotes = new Set<NodeId>()
   /**
+   * PreVote: counts pre-vote rounds, so a reply can be matched to the round that asked.
+   * A pre-candidate keeps its term between rounds, so the prospective term alone cannot
+   * tell round N from round N+1. Never reset, not even by a crash: a reply sent before a
+   * restart must not match a round started after it.
+   */
+  preVoteRound = 0
+  /**
    * PreVote: virtual time this node last heard from a leader of its current term.
    * -Infinity means never, so a fresh or restarted node can grant pre-votes at once.
    */
@@ -134,10 +141,12 @@ export class RaftNode {
     this.votes.clear()
     this.preVotes.clear()
     this.preVotes.add(this.id)
+    this.preVoteRound += 1
     effects.push({ kind: 'becamePreCandidate' }, this.resetElectionTimer(now))
     const request: PreVote = {
       type: 'PreVote',
       term: this.currentTerm + 1,
+      round: this.preVoteRound,
       candidateId: this.id,
       lastLogIndex: this.lastLogIndex,
       lastLogTerm: this.lastLogTerm,
@@ -235,6 +244,7 @@ export class RaftNode {
       type: 'PreVoteReply',
       term: this.currentTerm,
       prospectiveTerm: msg.term,
+      round: msg.round,
       granted,
     }
     effects.push({ kind: 'send', to: msg.candidateId, msg: reply })
@@ -242,7 +252,8 @@ export class RaftNode {
 
   private handlePreVoteReply(from: NodeId, msg: PreVoteReply, now: number, effects: Effect[]): void {
     // A reply from an earlier round, or one that arrives after we moved on, is ignored.
-    if (this.role !== 'precandidate' || msg.prospectiveTerm !== this.currentTerm + 1 || !msg.granted) return
+    if (this.role !== 'precandidate' || msg.round !== this.preVoteRound) return
+    if (msg.prospectiveTerm !== this.currentTerm + 1 || !msg.granted) return
     this.preVotes.add(from)
     if (this.hasMajority(this.preVotes.size)) this.startElection(now, effects)
   }

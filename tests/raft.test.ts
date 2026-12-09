@@ -412,17 +412,25 @@ describe('RaftNode: replication and commit on the leader', () => {
 describe('RaftNode: PreVote (thesis 9.6)', () => {
   const PRE_VOTE: RaftConfig = { ...CONFIG, preVote: true }
   const preNode = (id = 0, bugs: BugFlags = NO_BUGS) => makeNode(id, bugs, PRE_VOTE)
-  const preVote = (term: number, candidateId: number, lastLogIndex = 0, lastLogTerm = 0): PreVote => ({
+  const preVote = (
+    term: number,
+    candidateId: number,
+    lastLogIndex = 0,
+    lastLogTerm = 0,
+    round = 1,
+  ): PreVote => ({
     type: 'PreVote',
     term,
+    round,
     candidateId,
     lastLogIndex,
     lastLogTerm,
   })
-  const preGrant = (term: number, prospectiveTerm: number, granted = true): PreVoteReply => ({
+  const preGrant = (term: number, prospectiveTerm: number, granted = true, round = 1): PreVoteReply => ({
     type: 'PreVoteReply',
     term,
     prospectiveTerm,
+    round,
     granted,
   })
   const preGranted = (effects: readonly Effect[]) => only(effects, 'PreVoteReply')[0]?.granted
@@ -513,6 +521,28 @@ describe('RaftNode: PreVote (thesis 9.6)', () => {
     const buggy = preNode(4, onlyBug('skipUpToDateCheck'))
     buggy.log = [{ term: 2, cmd: 'a' }]
     expect(preGranted(buggy.onMessage(0, preVote(3, 0, 0, 0), 0))).toBe(true)
+  })
+
+  it('ignores a late grant from an earlier round, even for the same prospective term', () => {
+    const node = preNode()
+    node.onElectionTimeout(0) // round 1, polls for term 1
+    node.onElectionTimeout(200) // round 2: the term did not move, so the prospective term is still 1
+    expect(node.currentTerm).toBe(0)
+    expect(only(node.onElectionTimeout(400), 'PreVote')[0]?.round).toBe(3)
+    node.onMessage(1, preGrant(0, 1, true, 1), 410) // delayed from round 1
+    node.onMessage(2, preGrant(0, 1, true, 2), 411) // delayed from round 2
+    expect(node.role).toBe('precandidate')
+    expect(node.preVotes.size).toBe(1) // only itself
+    node.onMessage(1, preGrant(0, 1, true, 3), 412)
+    expect(node.role).toBe('precandidate')
+    node.onMessage(2, preGrant(0, 1, true, 3), 413)
+    expect(node.role).toBe('candidate')
+    expect(node.currentTerm).toBe(1)
+  })
+
+  it('echoes the round it was asked in', () => {
+    const voter = preNode(4)
+    expect(only(voter.onMessage(0, preVote(2, 0, 0, 0, 7), 0), 'PreVoteReply')[0]?.round).toBe(7)
   })
 
   it('ignores replies from an earlier round or after it has moved on', () => {

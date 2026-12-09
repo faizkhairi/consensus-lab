@@ -49,6 +49,8 @@ export interface AppendEntriesReply {
 export interface PreVote {
   readonly type: 'PreVote'
   readonly term: number
+  /** The sender's pre-vote round, echoed in the reply so a late reply from an earlier round is ignored. */
+  readonly round: number
   readonly candidateId: NodeId
   readonly lastLogIndex: number
   readonly lastLogTerm: number
@@ -60,6 +62,8 @@ export interface PreVoteReply {
   readonly term: number
   /** The prospective term this reply answers. */
   readonly prospectiveTerm: number
+  /** The pre-vote round this reply answers. */
+  readonly round: number
   readonly granted: boolean
 }
 
