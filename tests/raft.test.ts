@@ -483,14 +483,24 @@ describe('RaftNode: PreVote (thesis 9.6)', () => {
   })
 
   it('a leader always denies, however long since it heard from anyone', () => {
+    // The pre-vote's log is as up to date as the leader's, and the leader has never
+    // heard from anyone, so only the role check can deny it.
     const leader = preNode(0)
     leader.config = CONFIG
     elect(leader)
     leader.config = PRE_VOTE
     expect(leader.role).toBe('leader')
-    expect(preGranted(leader.onMessage(3, preVote(2, 3), 10_000))).toBe(false)
+    expect(leader.lastLogIndex).toBe(1)
+    expect(leader.lastLogTerm).toBe(1)
+    expect(preGranted(leader.onMessage(3, preVote(2, 3, 1, 1), 10_000))).toBe(false)
     expect(leader.role).toBe('leader')
     expect(leader.currentTerm).toBe(1)
+
+    // The same request, to a follower with the same log and no recent leader contact, is granted.
+    const follower = preNode(0)
+    follower.log = [{ term: 1, cmd: 'a' }]
+    follower.currentTerm = 1
+    expect(preGranted(follower.onMessage(3, preVote(2, 3, 1, 1), 10_000))).toBe(true)
   })
 
   it('denies a stale log and a prospective term that is not ahead', () => {
