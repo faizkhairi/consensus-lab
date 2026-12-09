@@ -32,7 +32,7 @@ export function BugPanel({ ctl }: Props) {
   return (
     <div className="flex flex-col gap-4 text-sm">
       {extensionsOn && (
-        <p id={NOTE_ID} className="text-xs text-amber-200">
+        <p id={NOTE_ID} role="note" className="text-xs text-amber-200">
           {TEXTBOOK_NOTE}
         </p>
       )}
