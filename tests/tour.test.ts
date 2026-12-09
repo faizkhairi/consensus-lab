@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { type ExtensionFlags, NO_EXTENSIONS } from '../src/sim/types'
 import { SimController } from '../src/ui/controller'
@@ -75,5 +76,13 @@ describe('guided tour with extensions on', () => {
     expect(TEXTBOOK_NOTE).toBe(
       'Replaying loads a textbook run: Raft extensions are switched off while it plays.',
     )
+  })
+
+  // main.tsx renders in StrictMode, which calls a state updater twice in development. A step that
+  // is entered inside one would run twice, so it is entered first and only its result is stored.
+  it('enters a step outside the state updater that records it', () => {
+    const source = readFileSync(new URL('../src/ui/TourBar.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('enterStep(')
+    expect(source).not.toMatch(/setDropped\(\s*\(?\w*\)?\s*=>[^;\n]*enterStep\(/)
   })
 })

@@ -46,7 +46,8 @@ export function TourBar({ ctl, onSetTab, onExit }: Props) {
     const nextStep = TOUR[target]
     if (!nextStep) return
     snapshots.current[target] = ctl.snapshot()
-    setDropped((d) => ({ ...d, [target]: enterStep(ctl, nextStep) }))
+    const did = enterStep(ctl, nextStep)
+    setDropped((d) => ({ ...d, [target]: did }))
     if (nextStep.panel) onSetTab(nextStep.panel)
     moveTo(target)
   }
@@ -58,7 +59,8 @@ export function TourBar({ ctl, onSetTab, onExit }: Props) {
     const snap = snapshots.current[target]
     if (!prevStep) return
     if (snap) ctl.restore(snap)
-    setDropped((d) => ({ ...d, [target]: enterStep(ctl, prevStep) }))
+    const did = enterStep(ctl, prevStep)
+    setDropped((d) => ({ ...d, [target]: did }))
     if (prevStep.panel) onSetTab(prevStep.panel)
     moveTo(target)
   }
