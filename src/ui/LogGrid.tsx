@@ -92,7 +92,9 @@ export function LogGrid({ ctl }: Props) {
                   {node.snapshot.lastIncludedIndex > 0 && (
                     <>
                       {' '}
-                      <span className="sr-only">snapshot through index {node.snapshot.lastIncludedIndex}</span>
+                      <span className="sr-only">
+                        snapshot through index {node.snapshot.lastIncludedIndex}
+                      </span>
                     </>
                   )}
                 </th>
