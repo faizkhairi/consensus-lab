@@ -6,6 +6,8 @@ import { EXTENSION_SETS } from './helpers'
 
 // Hunts take about a second each, and five or more under coverage instrumentation
 // while the other test files compete for the CPU.
+// The 300-seed correct-mode hunt has the same median runtime (about 1.0 s, 6 runs each, no
+// coverage) on main and on this branch, so the budget covers instrumentation, not a regression.
 const SLOW = 30_000
 
 describe('fuzz: correct mode', () => {
