@@ -218,6 +218,30 @@ describe('Oracle with snapshots', () => {
     expect(committedOracle().checkLogMatching(plainA, [plainA, fine], 5, 5)).toEqual([])
   })
 
+  it('Log Matching compares a log that ends below the other snapshot with the committed entries', () => {
+    const snapshotted = withSnap(0, 2, snap(LOG))
+    // This log stops at index 2, under the snapshot through index 4, so there is nothing to
+    // compare entry by entry. It agrees with the committed entries on term 1 at index 2, yet
+    // holds a different entry there.
+    const short = node(1, 2, [e(1, 'a'), e(1, 'X')])
+    for (const [x, y] of [
+      [snapshotted, short],
+      [short, snapshotted],
+    ] as const) {
+      const [v] = committedOracle().checkLogMatching(x, [x, y], 5, 5)
+      expect(v).toMatchObject({ invariant: 'logMatching', index: 2, nodes: [1, 0] })
+      expect(v?.message).toBe(
+        'S2 agrees with the committed entries on term 1 at index 2, which S1 holds inside its snapshot, but differs at index 2.',
+      )
+    }
+    // The same short log with the committed entries is fine, and so is a log with no entry
+    // that agrees on term (nothing to say about it).
+    const fine = node(2, 2, [e(1, 'a'), e(1, 'b')])
+    expect(committedOracle().checkLogMatching(snapshotted, [snapshotted, fine], 5, 5)).toEqual([])
+    const unrelated = node(3, 3, [e(3, 'q')])
+    expect(committedOracle().checkLogMatching(snapshotted, [snapshotted, unrelated], 5, 5)).toEqual([])
+  })
+
   it('Log Matching compares two snapshots that end at the same index by digest', () => {
     const oracle = new Oracle()
     const a = withSnap(0, 2, snap(LOG.slice(0, 2)))

@@ -227,7 +227,18 @@ export class Oracle {
       // compared above it and the compacted prefix is compared by digest.
       const floor = Math.max(a.base, b.base)
       const top = Math.min(a.last, b.last)
-      if (top < floor) continue
+      if (top < floor) {
+        // One log ends below the other's snapshot, so there is no entry to compare in place.
+        // The shorter log still shows entries the other side holds only as a digest, so they
+        // are compared with the committed prefix, as for a term mismatch at the floor.
+        const [visible, snapshotted] = a.last < floor ? [a, b] : [b, a]
+        const hidden = this.checkBelowFloor(visible, snapshotted, floor)
+        if (hidden) {
+          this.report(found, { ...hidden, time, eventIndex })
+          return found
+        }
+        continue
+      }
       // Highest index where both logs hold an entry with the same term.
       let m = top
       while (m > floor && a.term(m) !== b.term(m)) m--
