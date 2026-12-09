@@ -78,11 +78,48 @@ describe('guided tour with extensions on', () => {
     )
   })
 
-  // main.tsx renders in StrictMode, which calls a state updater twice in development. A step that
-  // is entered inside one would run twice, so it is entered first and only its result is stored.
+  // A source lint, not a StrictMode render test: there is no DOM environment here to render the
+  // component in. main.tsx renders in StrictMode, which calls a state updater twice in development,
+  // so a step entered inside one would run twice. It is entered first and only its result stored.
+  // The scan takes the whole text of each call by matching parentheses, so a wrapped or
+  // block-bodied updater is caught as well as a one-line one.
+  const callArguments = (source: string, fn: string): string[] => {
+    const found: string[] = []
+    for (let at = source.indexOf(`${fn}(`); at !== -1; at = source.indexOf(`${fn}(`, at + 1)) {
+      let depth = 0
+      for (let i = at + fn.length; i < source.length; i++) {
+        if (source[i] === '(') depth++
+        if (source[i] === ')' && --depth === 0) {
+          found.push(source.slice(at, i + 1))
+          break
+        }
+      }
+    }
+    return found
+  }
+  const entersInsideUpdater = (source: string) =>
+    // An updater is the function form; a plain value such as `setDropped({ 0: enterStep(...) })` is fine.
+    callArguments(source, 'setDropped').some((call) => call.includes('=>') && call.includes('enterStep'))
+
   it('enters a step outside the state updater that records it', () => {
     const source = readFileSync(new URL('../src/ui/TourBar.tsx', import.meta.url), 'utf8')
+    expect(callArguments(source, 'setDropped').length).toBeGreaterThanOrEqual(3)
     expect(source).toContain('enterStep(')
-    expect(source).not.toMatch(/setDropped\(\s*\(?\w*\)?\s*=>[^;\n]*enterStep\(/)
+    expect(entersInsideUpdater(source)).toBe(false)
+  })
+
+  it('sees a step entered inside an updater, however the updater is written', () => {
+    const oneLine = 'setDropped((d) => ({ ...d, [target]: enterStep(ctl, nextStep) }))'
+    const block = `setDropped((d: Record<number, boolean>): Record<number, boolean> => {
+      const did = enterStep(
+        ctl,
+        nextStep,
+      )
+      return { ...d, [target]: did }
+    })`
+    const outside = 'const did = enterStep(ctl, nextStep)\n setDropped((d) => ({ ...d, [target]: did }))'
+    expect(entersInsideUpdater(oneLine)).toBe(true)
+    expect(entersInsideUpdater(block)).toBe(true)
+    expect(entersInsideUpdater(outside)).toBe(false)
   })
 })
