@@ -59,7 +59,14 @@ class View {
   term(index: number): number | undefined {
     return index === this.base ? this.snapshot.lastIncludedTerm : this.entry(index)?.term
   }
-  /** State-machine digest after applying entries 1..index, for base <= index <= last. */
+  /**
+   * State-machine digest after applying entries 1..index, for base <= index <= last.
+   * Recomputed on every call, one pass over the entries up to `index`, and the oracle asks
+   * once per pair of servers per log change. That is cheap at simulator sizes (five servers,
+   * logs of tens to hundreds of entries), so nothing is cached: a cache per server would
+   * have to be invalidated on every append, truncation and snapshot, and a stale digest
+   * would hide exactly the violations this check exists to find.
+   */
   digest(index: number): number {
     return extendDigest(this.snapshot.digest, this.node.entries.slice(0, index - this.base))
   }
