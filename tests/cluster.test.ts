@@ -435,9 +435,14 @@ describe('Cluster: a follower too far behind catches up from the leader snapshot
       cluster.act({ type: 'write' })
       cluster.runUntil(cluster.now + 40)
     }
+    // The victim is still crashed: the oracle compares the logs it can see, so it reports
+    // the tampered digest while the leader keeps committing, before any restart.
+    expect(cluster.violation?.invariant).toBe('logMatching')
+    const reportedAt = cluster.violation?.time
     cluster.act({ type: 'restart', node: victim.id })
     cluster.runUntil(cluster.now + 3000)
     expect(cluster.violation?.invariant).toBe('logMatching')
+    expect(cluster.violation?.time).toBe(reportedAt)
   })
 
   it('checks a persisted snapshot at restart, before the node does anything with it', () => {
