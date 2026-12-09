@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { test as base, expect, type Page } from '@playwright/test'
 import { PINNED } from '../src/sim/scenarios'
 import { encodeRun } from '../src/sim/session'
+import { BUG_NAMES } from '../src/sim/types'
 import { replaySession } from '../src/ui/tour'
 
 const invariant = (page: Page, title: string) => page.getByRole('listitem').filter({ hasText: title })
@@ -146,7 +147,7 @@ test('a pinned bug replay says it loads a textbook run, and only when an extensi
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await page.getByRole('button', { name: 'Inject a bug' }).click()
   await expect(note).toBeVisible()
-  await expect(replay).toHaveCount(3)
+  await expect(replay).toHaveCount(BUG_NAMES.length)
   for (const button of await replay.all()) {
     await expect(button).toHaveAccessibleDescription(/switches the Raft extensions off/)
   }
