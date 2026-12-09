@@ -128,7 +128,7 @@ test('a pinned bug replay says it loads a textbook run, and only when an extensi
   page,
 }) => {
   const note = page.getByText(
-    'Replaying loads a textbook run: Raft extensions are switched off while it plays.',
+    'Replaying loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.',
   )
   await page.goto('./')
   await page.getByRole('button', { name: 'Inject a bug' }).click()
@@ -155,7 +155,8 @@ test('a pinned bug replay says it loads a textbook run, and only when an extensi
 })
 
 test('the tour says it switched extensions off only on the steps that do', async ({ page }) => {
-  const note = 'Replaying loads a textbook run: Raft extensions are switched off while it plays.'
+  const note =
+    'Replaying loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.'
   await page.goto('./')
   await page.getByRole('switch', { name: 'PreVote' }).click()
   await page.getByRole('button', { name: 'Take the tour' }).click()

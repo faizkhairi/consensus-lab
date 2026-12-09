@@ -56,7 +56,7 @@ const allCommitted = (cluster: Cluster) => {
  * in the tour only for a step that really switched extensions off.
  */
 export const TEXTBOOK_NOTE =
-  'Replaying loads a textbook run: Raft extensions are switched off while it plays.'
+  'Replaying loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.'
 
 /** Enter a step and say whether doing so switched Raft extensions off. */
 export function enterStep(ctl: SimController, step: TourStep): boolean {

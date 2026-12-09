@@ -74,7 +74,7 @@ describe('guided tour with extensions on', () => {
   it('keeps the note out of the step text and words it as a statement about replaying', () => {
     for (const step of TOUR) expect(step.body).not.toContain(TEXTBOOK_NOTE)
     expect(TEXTBOOK_NOTE).toBe(
-      'Replaying loads a textbook run: Raft extensions are switched off while it plays.',
+      'Replaying loads a textbook run and switches the Raft extensions off. Switch them on again in Controls afterwards.',
     )
   })
 
