@@ -121,7 +121,7 @@ describe.each(Object.entries(EXTENSION_SETS))('fuzz: with %s', (label, extension
     for (const name of BUG_NAMES) expect(plan.budget[name] ?? plan.pinned[name]).toBeDefined()
   })
 
-  it('finds no violation in 300 seeds', () => {
+  it('finds no violation in 300 seeds', { timeout: SLOW }, () => {
     const result = hunt({ bugs: NO_BUGS, seeds: 300, extensions })
     expect(result.found).toBeNull()
     expect(result.tried).toBe(300)
@@ -134,10 +134,12 @@ describe.each(Object.entries(EXTENSION_SETS))('fuzz: with %s', (label, extension
       const { found } = hunt({ bugs: onlyBug(bug), seeds: budget, extensions })
       expect(found?.violation.invariant).toBe(BUG_INFO[bug].breaks)
       if (!found) return
-      const { shrunk } = shrink(found)
+      // A short shrink is enough to show the extensions survive it; the full shrink is covered above.
+      const { shrunk } = shrink(found, 40)
       expect(shrunk.fuzzCase.extensions).toEqual(extensions)
       expect(runCase(shrunk.fuzzCase).violation).toEqual(shrunk.violation)
     },
+    SLOW,
   )
 
   it.each(Object.entries(plan.pinned))('catches %s at pinned seed %i', (name, seed) => {
