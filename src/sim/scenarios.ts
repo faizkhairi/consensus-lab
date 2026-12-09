@@ -33,8 +33,9 @@ export const EXTENSION_INFO: Record<ExtensionName, ExtensionInfo> = {
   checkQuorum: {
     title: 'CheckQuorum',
     summary:
-      'A leader that has not heard from a majority for an election timeout steps down, so a leader cut ' +
-      'off in a minority stops accepting writes it could never commit (thesis section 6.2).',
+      'A leader that has not heard from a majority within a window of one election timeout steps down, ' +
+      'so a leader cut off in a minority stops accepting writes it could never commit, after at most ' +
+      'two election timeouts (thesis section 6.2).',
   },
 }
 

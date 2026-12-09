@@ -183,7 +183,7 @@ With `checkQuorum` on, the leader records which followers answered an AppendEntr
 - it stops its heartbeat timer and starts an election timer, like any follower;
 - client writes sent to it are rejected from then on.
 
-The check rides on the heartbeat that is already scheduled, so it adds no timer and draws no random numbers while the leader stays in contact. Both the window and the set start over when a node becomes leader and when it crashes. The trace reports the step-down as "lost contact with a majority", distinct from stepping down on a higher term.
+The window is not aligned with the cut: a partition that starts part way through a window still finds replies from before the cut in it, so that window passes and the leader steps down at the end of the next one. The detection time is therefore between one and two windows, at most 2 x `electionTimeoutMax` after the cut, which is what `tests/cluster.test.ts` pins. The check rides on the heartbeat that is already scheduled, so it adds no timer and draws no random numbers while the leader stays in contact. Both the window and the set start over when a node becomes leader and when it crashes. The trace reports the step-down as "lost contact with a majority", distinct from stepping down on a higher term.
 
 `tests/cluster.test.ts` isolates the leader of five with one follower: without CheckQuorum it is still leader 1.5 seconds later and appends a write it cannot commit; with CheckQuorum it steps down within two election timeouts and rejects the write. The control isolates the leader with two followers, three of five, which is a majority, so it keeps leading. Combined with PreVote, the deposed leader also stays at its term: its side of the partition never gathers a majority of pre-votes.
 

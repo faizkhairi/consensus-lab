@@ -26,7 +26,7 @@ A deterministic simulator of the [Raft](https://raft.github.io/) consensus algor
 The default cluster runs Raft as the paper describes it. Optional extensions from Diego Ongaro's PhD thesis can be switched on under Controls, one at a time or together. Each is off by default, so the guided tour, the pinned counterexamples and existing share links replay exactly as before. A share link records the extensions that were on, and the fuzzer hunts with them.
 
 - **PreVote** (thesis section 9.6). A server whose election timer fires first asks the others whether it could win, and starts a real election only if a majority says yes. A server that was cut off and comes back can no longer force a healthy leader to step down by arriving with a higher term.
-- **CheckQuorum** (thesis section 6.2). A leader that has not heard from a majority for an election timeout steps down. Cut off in a minority, it stops accepting client writes it could never commit, instead of leading on until the partition heals.
+- **CheckQuorum** (thesis section 6.2). A leader that has not heard from a majority within a window of one election timeout steps down, so it takes between one and two election timeouts to notice after a cut. Cut off in a minority, it stops accepting client writes it could never commit, instead of leading on until the partition heals.
 
 ## How it works
 
