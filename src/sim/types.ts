@@ -93,7 +93,7 @@ export interface RaftConfig {
   readonly maxEntriesPerAppend: number
   /** Ask for pre-votes before starting an election (thesis 9.6). Absent means off. */
   readonly preVote?: boolean
-  /** A leader steps down when it has not heard from a majority for an election timeout (thesis 6.2). Absent means off. */
+  /** A leader steps down when it has not heard from a majority within a window of one election timeout (thesis 6.2). Absent means off. */
   readonly checkQuorum?: boolean
 }
 
