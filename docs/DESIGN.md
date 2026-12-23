@@ -61,7 +61,7 @@ A clean fuzz run proves nothing unless the checks can fire. Every invariant has 
 
 ## 4. Injected bugs
 
-Each bug is a real, well-known way to get Raft wrong. Each is one flag, checked at one place in `raft.ts`.
+Each bug is a real, well-known way to get Raft wrong. Each is one flag in `raft.ts`, checked where the rule applies (`skipUpToDateCheck` in both the vote and the pre-vote handler).
 
 | Bug                          | What changes                                                  | Invariant it breaks | Pinned counterexample            |
 | ---------------------------- | ------------------------------------------------------------- | ------------------- | -------------------------------- |
