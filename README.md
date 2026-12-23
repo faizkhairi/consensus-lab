@@ -4,6 +4,8 @@ A deterministic simulator of the [Raft](https://raft.github.io/) consensus algor
 
 **Live demo: https://faizkhairi.github.io/consensus-lab/**
 
+Write-up: [Deterministic simulation testing in the browser](docs/deterministic-simulation-testing.md), how the simulator works and how to apply the idea to your own system.
+
 ![The fuzzer's shrunk counterexample replayed: S4 wins term 3 without a committed entry, and the oracle flags Leader Completeness](docs/fuzzer-replay.png)
 
 ![Log replication in the guided tour: the leader S5 has replicated three writes to every server](docs/replication.png)
