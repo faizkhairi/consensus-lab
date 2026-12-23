@@ -47,13 +47,13 @@ Not implemented (see the README roadmap): membership changes, leader leases, cli
 
 `invariants.ts` is a global observer. It sees every node at once, which no real node can, and checks the five properties from Figure 3 of the paper:
 
-| Invariant            | How it is checked                                                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Election Safety      | a map from term to the node elected in it; a second node elected in the same term is a violation                                                   |
-| Leader Append-Only   | any log truncation performed while the node is leader                                                                                              |
+| Invariant            | How it is checked                                                                                                                                                                                                           |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Election Safety      | a map from term to the node elected in it; a second node elected in the same term is a violation                                                                                                                            |
+| Leader Append-Only   | any log truncation performed while the node is leader                                                                                                                                                                       |
 | Log Matching         | after every log change, the changed log is compared with every other log: if they hold the same term at some index, every earlier entry must match. With snapshots on, a compacted prefix is compared by digest (section 9) |
-| Leader Completeness  | when a node wins an election, its log (as it was at that moment, before the new no-op) must contain every entry ever committed, counting its snapshot as the entries it replaced |
-| State Machine Safety | a global record of committed entries by index; committing a different entry at a known index is a violation                                        |
+| Leader Completeness  | when a node wins an election, its log (as it was at that moment, before the new no-op) must contain every entry ever committed, counting its snapshot as the entries it replaced                                            |
+| State Machine Safety | a global record of committed entries by index; committing a different entry at a known index is a violation                                                                                                                 |
 
 The oracle reports each invariant once and records the virtual time and event index, so the UI can jump straight to the moment it broke.
 
@@ -143,7 +143,7 @@ Coverage of `src/sim` is enforced at 90% lines, functions and statements and 80%
 
 ## 9. Raft extensions
 
-Extensions from Ongaro's PhD thesis, *Consensus: Bridging Theory and Practice* (Stanford, 2014). Each is a field on `RaftConfig` set by `ExtensionFlags`, and each is off by default in both timing profiles. Off means the code path is not taken and no extra random numbers are drawn, so a run with every extension off is identical to a run from before they existed. `tests/golden.test.ts` pins run fingerprints taken on the commit before the first extension to prove it.
+Extensions from Ongaro's PhD thesis, _Consensus: Bridging Theory and Practice_ (Stanford, 2014). Each is a field on `RaftConfig` set by `ExtensionFlags`, and each is off by default in both timing profiles. Off means the code path is not taken and no extra random numbers are drawn, so a run with every extension off is identical to a run from before they existed. `tests/golden.test.ts` pins run fingerprints taken on the commit before the first extension to prove it.
 
 ### PreVote
 

@@ -223,11 +223,7 @@ export interface RecordedAction {
 }
 
 export type InvariantId =
-  | 'electionSafety'
-  | 'leaderAppendOnly'
-  | 'logMatching'
-  | 'leaderCompleteness'
-  | 'stateMachineSafety'
+  'electionSafety' | 'leaderAppendOnly' | 'logMatching' | 'leaderCompleteness' | 'stateMachineSafety'
 
 export const INVARIANT_IDS: readonly InvariantId[] = [
   'electionSafety',

@@ -1,4 +1,4 @@
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { Cluster } from '../src/sim/cluster'
 import { fuzzConfig, interactiveConfig } from '../src/sim/config'
