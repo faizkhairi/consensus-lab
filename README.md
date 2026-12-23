@@ -1,5 +1,7 @@
 # consensus-lab
 
+[![CI](https://github.com/faizkhairi/consensus-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/faizkhairi/consensus-lab/actions/workflows/ci.yml)
+
 A deterministic simulator of the [Raft](https://raft.github.io/) consensus algorithm that runs in the browser. It shows a five-node cluster electing leaders and replicating a log while you crash servers and cut the network. An oracle checks Raft's safety properties after every event. You can switch on one of three classic implementation bugs and watch a seeded fuzzer find it, shrink the failing run and replay it step by step.
 
 **Live demo: https://faizkhairi.github.io/consensus-lab/**

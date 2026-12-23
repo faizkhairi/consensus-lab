@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use or write about this simulator, please cite it as below."
+type: software
+title: "consensus-lab"
+abstract: "A deterministic Raft simulator that runs in the browser, with a safety oracle, a seeded fuzzer and a shrinker that reduces failing runs to a short fault schedule."
+authors:
+  - alias: faizkhairi
+repository-code: "https://github.com/faizkhairi/consensus-lab"
+url: "https://faizkhairi.github.io/consensus-lab/"
+license: MIT
+version: 1.0.0
+date-released: 2026-12-24
+keywords:
+  - raft
+  - consensus
+  - distributed-systems
+  - deterministic-simulation-testing
+  - fuzzing
+  - property-based-testing
